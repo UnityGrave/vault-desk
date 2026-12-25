@@ -29,8 +29,6 @@ If Smart App Control is on in Windows 11, it blocks unsigned apps, and Microsoft
 
 ## The widget
 
-<img src="pictures/widget.png" width="300" align="right" alt="The widget: what is on now, the to-do list, and the agenda for today and tomorrow">
-
 The top card shows what is on now and what comes next. Under it are your tasks and the agenda. The arrows fold a part away.
 
 The buttons work like the ones in Agenda Widget:
@@ -43,6 +41,8 @@ The buttons work like the ones in Agenda Widget:
 | Moon | Light or dark | | Settings |
 | Refresh | Refresh | | |
 | Dashboard | Open or close the dashboard | | |
+
+<img src="pictures/widget.png" width="300" align="right" alt="The widget: what is on now, the to-do list, and the agenda for today and tomorrow">
 
 Scrolling on Refresh changes how many days show. The calendar and the task board open beside the widget and fill the rest of the screen's width. Press the button again, or Esc, to close them. Click a day to see all of it. Scroll to go week by week.
 
