@@ -70,8 +70,15 @@ pub struct Task {
     pub text: String,
     /// Path inside the vault, or empty when the task is only in Todoist.
     pub note: String,
+    /// The app it comes from, or empty for the vault.
+    pub app: &'static str,
+    /// Its id in Todoist. Empty when there is no page to open for it, and none when it is only in the vault.
     pub todoist: Option<String>,
     pub other_due: Option<NaiveDate>,
+    /// The Todoist project, or the first context in the vault.
+    pub list: String,
+    /// The task this one is a part of.
+    pub parent: String,
 }
 
 /// OneDrive can keep a file online only. Reading one would download it, so those are left alone.
@@ -92,6 +99,8 @@ fn read_local(p: &Path) -> Option<String> {
 #[derive(Default, Clone)]
 pub struct Tasks { pub open: Vec<Task>, pub total: usize, pub unread: usize }
 
+fn capital(s: &str) -> String { let s = s.trim_start_matches('@'); let mut c = s.chars(); c.next().map_or("Vault".into(), |f| f.to_uppercase().chain(c).collect()) }
+
 pub fn parse_task(name: &str, src: &str) -> Option<Task> {
     let (m, body) = front(src);
     if matches!(one(&m, "status"), "done" | "cancelled") { return None; }
@@ -104,8 +113,11 @@ pub fn parse_task(name: &str, src: &str) -> Option<Task> {
         high: one(&m, "priority") == "high",
         text: plain(body.trim()),
         note: format!("TaskNotes/Tasks/{name}"),
+        app: "",
         todoist: None,
         other_due: None,
+        list: ctx.first().map_or("Vault".into(), |c| capital(c)),
+        parent: String::new(),
     })
 }
 

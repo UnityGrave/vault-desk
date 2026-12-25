@@ -2,7 +2,7 @@
 //! Vault Desk: a desktop agenda and a dashboard over an Obsidian vault. It only ever reads the vault.
 #[cfg(test)]
 mod tests;
-mod agenda; mod config; mod ics; mod net; mod scene; mod secret; mod vault; mod win;
+mod agenda; mod config; mod ics; mod net; mod panel; mod scene; mod secret; mod sign; mod vault; mod win;
 
 use agenda::{ago, clock, due_in, due_on, left_today, now_next, on_day, public_title, range, span, Group, Item, Kind};
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime};
@@ -37,6 +37,7 @@ fn mark(_: &str) {}
 
 // ---------- icons ----------
 macro_rules! svg { ($n:literal) => { include_bytes!(concat!("../ui/icons/", $n, ".svg")) as &[u8] } }
+pub(crate) use svg;
 const KIND_ICONS: [&[u8]; 12] = [svg!("moon"), svg!("footprints"), svg!("droplets"), svg!("utensils"), svg!("languages"), svg!("gamepad-2"), svg!("briefcase"), svg!("book-open"), svg!("train-front"), svg!("wrench"), svg!("tv"), svg!("circle")];
 fn icon(data: &'static [u8]) -> Image {
     thread_local!(static C: RefCell<HashMap<usize, Image>> = RefCell::default());
@@ -58,14 +59,18 @@ const LOG_WEEKS: i64 = 24;
 const LATE: usize = 1;
 
 #[derive(Default)]
-struct Models { widget: Rc<VecModel<Row>>, day: Rc<VecModel<Row>>, tasks: Rc<VecModel<Row>>, tabs: Rc<VecModel<DayTab>>, ribbon: Rc<VecModel<Seg>>, ticks: Rc<VecModel<Tick>>, shelf: Rc<VecModel<Topic>>, pills: Rc<VecModel<Pill>>, backs: Rc<VecModel<NoteRow>>, recent: Rc<VecModel<NoteRow>>, hits: Rc<VecModel<NoteRow>>, log: Rc<VecModel<Cell>>, note: Rc<VecModel<Block>>, links: Rc<VecModel<NoteRow>>, cals: Rc<VecModel<NoteRow>>, topic: Rc<VecModel<NoteRow>>, months: Rc<VecModel<Tick>> }
+struct Models { widget: Rc<VecModel<Row>>, day: Rc<VecModel<Row>>, tasks: Rc<VecModel<Row>>, tabs: Rc<VecModel<DayTab>>, ribbon: Rc<VecModel<Seg>>, ticks: Rc<VecModel<Tick>>, shelf: Rc<VecModel<Topic>>, pills: Rc<VecModel<Pill>>, backs: Rc<VecModel<NoteRow>>, recent: Rc<VecModel<NoteRow>>, hits: Rc<VecModel<NoteRow>>, log: Rc<VecModel<Cell>>, note: Rc<VecModel<Block>>, links: Rc<VecModel<NoteRow>>, cals: Rc<VecModel<NoteRow>>, topic: Rc<VecModel<NoteRow>>, months: Rc<VecModel<Tick>>, sources: Rc<VecModel<Source>> }
 
 struct App {
-    cfg: Config, root: Option<PathBuf>, widget: Option<Widget>, dash: Option<Dash>, tray: Option<Tray>, m: Models,
+    cfg: Config, root: Option<PathBuf>, widget: Option<Widget>, dash: Option<Dash>, tray: Option<Tray>, panel: Option<Panel>, side: panel::State, m: Models,
     tasks: vault::Tasks, routine: Option<vault::Routine>, problem: String,
     notes: std::sync::Arc<Vec<vault::Note>>, log: HashMap<NaiveDate, (u8, usize)>,
     /// One entry per connected calendar: its name, its events and what went wrong last time.
-    cals: Vec<(String, Vec<Item>, String)>, todoist: Vec<vault::Task>, todoist_on: bool, todoist_err: String,
+    cals: Vec<(String, Vec<Item>, String)>, todoist: Vec<vault::Task>, lists: Vec<String>, todoist_on: bool, todoist_err: String,
+    /// Everything from the Google account, whether it is signed in, and what went wrong last time.
+    google: net::Google, google_on: bool, google_err: String,
+    /// The sign-in that waits for the browser: 1 Google, 2 Todoist
+    signing: i32, start_err: String,
     /// The words the hits belong to, the words typed last, and whether Enter was pressed before the hits came.
     hits_for: String, asked: String, eager: bool, topic: String, topic_line: String, notes_at: std::time::Instant,
     pick: i64, pill: usize, page: i32, trail: Vec<String>, note_path: String, search_line: String, vault_err: String, cal_err: String, last_net: StdCell<Option<std::time::SystemTime>>,
@@ -114,12 +119,15 @@ fn s(x: impl Into<SharedString>) -> SharedString { x.into() }
 
 impl App {
     fn today(&self) -> NaiveDate { agenda::day_of(now(), self.cfg.cutoff as u32) }
-    fn cal_items(&self) -> Option<Vec<Item>> { (self.cfg.calendars > 0 && self.cals.iter().any(|c| !c.1.is_empty())).then(|| self.cals.iter().flat_map(|c| c.1.iter().cloned()).collect()) }
+    fn cal_items(&self) -> impl Iterator<Item = &Item> { self.cals.iter().flat_map(|c| &c.1).chain(self.google.cals.iter().flat_map(|c| &c.items)) }
+    fn has_calendar(&self) -> bool { self.cfg.calendars > 0 || self.google_on }
+    /// The tasks that come from other apps.
+    fn apps(&self) -> Vec<vault::Task> { [&self.todoist[..], &self.google.tasks[..]].concat() }
     /// The calendar when one is connected, otherwise the weekly routine in the vault.
     fn day(&self, d: NaiveDate) -> Vec<Item> {
         let cut = self.cfg.cutoff as u32;
-        let mut v = match (self.cal_items(), &self.routine) {
-            (Some(c), _) => on_day(&c, d, cut),
+        let mut v = match (self.cal_items().next(), &self.routine) {
+            (Some(_), _) => on_day(self.cal_items(), d, cut),
             (None, Some(r)) => { let all: Vec<Item> = [r.on(d - Duration::days(1)), r.on(d), r.on(d + Duration::days(1))].concat(); on_day(&all, d, cut) }
             _ => vec![],
         };
@@ -131,14 +139,14 @@ impl App {
         let (cur, past) = (i.start <= t && t < i.end, i.end <= t);
         let len = (i.end - i.start).num_seconds().max(1) as f32;
         let p = if cur { ((t - i.start).num_seconds() as f32 / len * 500.0).round() / 500.0 } else { 0.0 };
-        let detail = if self.cfg.calendars > 0 && self.cals.len() > 1 { format!("{}\n{}", i.source, i.detail) } else { i.detail.clone() };
+        let detail = if !i.source.is_empty() && self.cals.len() + self.google.cals.iter().filter(|c| c.shown).count() > 1 { format!("{}\n{}", i.source, i.detail) } else { i.detail.clone() };
         Row { kind: 1, title: s(&i.title), sub: s(range(i.start, i.end)), right: s(if cur { format!("{} left", span(i.end - t)) } else { span(i.end - i.start) }), hue: i.kind as i32, icon: kind_icon(i.kind), past, current: cur, progress: p, detail: s(detail.trim()), ..Default::default() }
     }
     fn task(&self, k: &vault::Task, today: NaiveDate) -> Row {
         let mut detail = k.text.trim().to_string();
         if let Some(d) = k.other_due { detail = format!("The vault says {}.\n{detail}", d.format("%b %-d")); }
         let late = matches!(Group::of(k.due, today), Group::Late | Group::Old);
-        let from = match (&k.todoist, k.note.is_empty()) { (Some(_), false) => "In Todoist and the vault.", (Some(_), true) => "In Todoist.", _ if self.todoist_on => "In the vault.", _ => "" };
+        let from = match (k.app, k.note.is_empty()) { ("", _) => if self.todoist_on || self.google_on { "In the vault.".into() } else { String::new() }, (a, false) => format!("In {a} and the vault."), (a, true) => format!("In {a}.") };
         if !from.is_empty() { detail = format!("{from}\n{detail}").trim().to_string(); }
         let link = k.todoist.as_ref().filter(|i| !i.is_empty()).map(|i| format!("https://app.todoist.com/app/task/{i}")).unwrap_or_default();
         Row { kind: 4, title: s(&k.title), right: s(due_in(k.due, today)), sub: s(due_on(k.due, today)), late, current: k.due == Some(today), detail: s(detail), path: s(&k.note), link: s(link), ..Default::default() }
@@ -147,7 +155,7 @@ impl App {
 
     fn draw(&mut self) {
         let (t, today) = (now(), self.today());
-        let (groups, hidden) = agenda::merge(&self.tasks.open, &self.todoist, today, self.cfg.private);
+        let (groups, hidden) = agenda::merge(&self.tasks.open, &self.apps(), today, self.cfg.private);
         let head = |a: &str, b: String| Row { kind: 0, title: s(a), right: s(b), ..Default::default() };
         let text = |a: String, link: &str| Row { kind: 5, title: s(a), link: s(link), ..Default::default() };
         let today_items = self.day(today);
@@ -181,7 +189,7 @@ impl App {
                 if n == 0 && !i.all_day && !self.cfg.past && (i.end <= t || on_card) { continue; }
                 w.push(self.block(i, t));
             }
-            if w.len() == before { w.push(text(if self.routine.is_none() && self.cfg.calendars == 0 { "No agenda yet. Connect a calendar in the dashboard.".into() } else if list.is_empty() { "Nothing planned.".into() } else { "Nothing else today.".into() }, "")); }
+            if w.len() == before { w.push(text(if self.routine.is_none() && !self.has_calendar() { "No agenda yet. Connect a calendar in the dashboard.".into() } else if list.is_empty() { "Nothing planned.".into() } else { "Nothing else today.".into() }, "")); }
         }
         stack(&mut w);
         sync(&self.m.widget, w);
@@ -207,7 +215,7 @@ impl App {
         let one = |n: usize, a: &str, b: &str| format!("{n} {}", if n == 1 { a } else { b });
         if hidden > 0 { k.push(text(format!("{} hidden. You can show them in Settings.", one(hidden, "health or money task is", "health and money tasks are")), "")); }
         if self.tasks.unread > 0 { k.push(text(format!("{} skipped, because OneDrive keeps them online only.", one(self.tasks.unread, "task note was", "task notes were")), "")); }
-        if !self.todoist_err.is_empty() { k.push(text(self.todoist_err.clone(), "")); }
+        if self.todoist_on && !self.todoist_err.is_empty() { k.push(text(self.todoist_err.clone(), "")); }
         // The remarks at the end stand apart from the last group.
         if ends > 0 && k.len() > ends { k.insert(ends, head("", String::new())); }
         stack(&mut k);
@@ -263,26 +271,28 @@ impl App {
         // A month's name stands under its first full week, and the next one keeps its distance.
         let mut col = -9;
         sync(&self.m.months, (0..LOG_WEEKS).filter_map(|w| { let d = first + Duration::days(7 * w); (d.day() <= 7 && w - col >= 3 && w < LOG_WEEKS - 1).then(|| { col = w; Tick { x: w as f32 / LOG_WEEKS as f32, text: s(d.format("%b").to_string()) } }) }).collect());
-        sync(&self.m.cals, self.cals.iter().map(|c| NoteRow { title: s(if c.0.is_empty() { "Calendar" } else { &c.0 }), sub: s(if c.2.is_empty() { format!("{} in the next 2 weeks", one(c.1.len(), "event", "events")) } else { c.2.clone() }), ..Default::default() }).collect());
+        sync(&self.m.cals, self.cals.iter().map(|c| NoteRow { title: s(if c.0.is_empty() { "Calendar" } else { &c.0 }), sub: s(if c.2.is_empty() { format!("{} in the next 2 weeks", one(c.1.iter().filter(|i| i.end > t && i.start < t + Duration::days(14)).count(), "event", "events")) } else { c.2.clone() }), ..Default::default() }).collect());
 
         let head_now = match (&nn.cur, &nn.next) {
             (Some(c), n) => Now { title: s(&c.title), line: s(range(c.start, c.end)), left: s(format!("{} left, until {}", span(c.end - t), clock(c.end))), hue: c.kind as i32, icon: kind_icon(c.kind), next: s(n.as_ref().map_or("", |n| &n.title)), next_line: s(n.as_ref().map_or(String::new(), |n| clock(n.start))), progress: (((t - c.start).num_seconds() as f32 / (c.end - c.start).num_seconds().max(1) as f32) * 300.0).round().max(1.0) / 300.0 },
             (None, Some(n)) => Now { title: s("Free time"), line: s(format!("until {}", clock(n.start))), left: s(format!("{} until {}", span(n.start - t), clock(n.start))), hue: Kind::Other as i32, icon: kind_icon(Kind::Other), next: s(&n.title), next_line: s(clock(n.start)), progress: 0.0 },
             _ => Now { title: s(t.format("%A").to_string()), line: s(if nn.prev.is_some() { "Nothing else planned" } else { "No agenda yet" }), hue: Kind::Other as i32, icon: kind_icon(Kind::Other), ..Default::default() },
         };
-        let source = if self.cal_items().is_some() { "From your Google Calendar.".into() } else if let Some(r) = &self.routine {
+        let source = if self.cal_items().next().is_some() { "From your Google Calendar.".into() } else if let Some(r) = &self.routine {
             let upd = vault::date_of(&r.updated).map(|d| format!(", updated {}", d.format("%b %-d"))).unwrap_or_default();
             format!("From the weekly routine in your vault ({} week{upd}). It can't show one-off changes. Connect Google Calendar in Settings for those.", r.mode)
         } else { String::new() };
-        let mut trouble: Vec<String> = [&self.problem, &self.todoist_err].into_iter().filter(|x| !x.is_empty()).cloned().collect();
+        let mut trouble: Vec<String> = [(&self.problem, true), (&self.todoist_err, self.todoist_on), (&self.google_err, self.google_on)].into_iter().filter(|x| x.1 && !x.0.is_empty()).map(|x| x.0).cloned().collect();
         trouble.extend(self.cals.iter().map(|c| c.2.clone()).filter(|e| !e.is_empty()));
         trouble.dedup();
         let opts = Opts { days: self.cfg.days, cutoff: self.cfg.cutoff, past: self.cfg.past, tasks: self.cfg.tasks, private: self.cfg.private, opacity: self.cfg.opacity, place: self.cfg.place, locked: self.cfg.locked, autostart: self.dash.is_some() && win::autostart(), theme: self.cfg.theme, hue: self.cfg.hue, scene: self.cfg.scene };
-        let (big, big_line) = if self.routine.is_none() && self.cfg.calendars == 0 { (String::new(), "No agenda yet".to_string()) } else { left_today(&self.day(today), t) };
+        let (big, big_line) = if self.routine.is_none() && !self.has_calendar() { (String::new(), "No agenda yet".to_string()) } else { left_today(&self.day(today), t) };
         let due = |f: &dyn Fn(i64) -> bool| groups.iter().flat_map(|g| &g.1).filter(|k| k.due.is_some_and(|d| f((d - today).num_days()))).count();
         let late = due(&|n| n < 0);
         let late_line = if late > 0 { format!("{} late", one(late, "task", "tasks")) } else { String::new() };
         let under_line = [(due(&|n| n == 0), "due today"), (due(&|n| (1..=7).contains(&n)), "due this week")].iter().filter(|x| x.0 > 0).enumerate().map(|(i, x)| if i == 0 && late == 0 { format!("{} {}", one(x.0, "task", "tasks"), x.1) } else { format!("{} {}", x.0, x.1) }).collect::<Vec<_>>().join(", ");
+        let google_app = self.dash.is_some() && secret::get(Slot::GoogleApp).is_some();
+        sync(&self.m.sources, self.google.cals.iter().map(|c| Source { name: s(&c.name), on: c.shown }).collect());
         let page = if self.root.is_none() { 3 } else { self.page };
 // The day runs past midnight, so 1 AM still belongs to the night of the day before.
         let when = if t.date() == today { format!("{}, {}", today.format("%A"), clock(t)) } else { format!("{} night, {}", today.format("%A"), clock(t)) };
@@ -296,12 +306,16 @@ impl App {
             g.set_note_path(s(&self.note_path)); g.set_can_go_back(self.trail.len() > 1); g.set_search_line(s(&self.search_line));
             g.set_vault(s(self.root.as_ref().map_or(String::new(), |r| r.display().to_string()))); g.set_vault_error(s(&self.vault_err));
             g.set_calendar_error(s(&self.cal_err)); g.set_todoist_error(s(&self.todoist_err));
-            g.set_calendar_line(s("In Google Calendar on the web, open Settings, pick your calendar, then Integrate calendar, and copy the Secret address in iCal format. Anyone who has that address can read the calendar, so paste it only here."));
-            g.set_todoist_on(self.todoist_on);
-            g.set_todoist_line(s(if self.todoist_on { format!("Connected, {}.", one(self.todoist.len(), "open task", "open tasks")) } else { "In Todoist, open Settings, Integrations, Developer, and copy your API token. That token can do anything in your Todoist, so paste it only here. This app only reads tasks with it.".into() }));
+            g.set_calendar_line(s("Or one calendar without a client file: in Google Calendar on the web, open Settings, pick the calendar, then Integrate calendar, and copy the Secret address in iCal format. Anyone who has that address can read the calendar, so paste it only here."));
+            g.set_todoist_on(self.todoist_on); g.set_signing(self.signing); g.set_start_error(s(&self.start_err));
+            g.set_google_state(if self.google_on { 2 } else if google_app { 1 } else { 0 }); g.set_google_error(s(&self.google_err));
+            g.set_google_line(s(if self.google_on && self.google.cals.is_empty() && self.google_err.is_empty() { "Connected. Reading your calendars.".into() } else if self.google_on { format!("Connected: {} and {}. {}", one(self.google.cals.len(), "calendar", "calendars"), one(self.google.tasks.len(), "open Google task", "open Google tasks"), self.google.note) } else if google_app { "The client file is in place. Sign in, and tick both boxes on Google's page: calendars and tasks.".into() } else { "Brings in every calendar in your account and your Google tasks. Google wants a client file for that, made once:\n1. In Google Cloud, make a project and enable the Google Calendar API and the Google Tasks API.\n2. In Google Auth Platform, choose External and add yourself as a test user.\n3. Under Clients, create one of the type Desktop app and download its JSON file.\nThe README has these steps in full.".to_string() }));
+            g.set_todoist_line(s(if self.todoist_on { format!("Connected, {}.", one(self.todoist.len(), "open task", "open tasks")) } else { "Sign in on Todoist's own page. The app asks for reading only, so it can't change your tasks.".into() }));
             g.set_version(s(concat!("Vault Desk ", env!("CARGO_PKG_VERSION"), ". Made with Slint. Icons by Lucide, font Google Sans Flex.")));
         }} }
-        if let Some(w) = &self.widget { push!(w, true); }
+        if let Some(w) = &self.widget { push!(w, true); w.global::<Data>().set_panel(self.side.kind); }
+        if let Some(p) = &self.panel { push!(p, false); }
+        self.draw_panel(t, today, &groups);
         if let Some(d) = &self.dash { push!(d, false); }
     }
 
@@ -313,30 +327,41 @@ impl App {
             bind!(w, self);
             w.global::<Data>().set_widget_rows(ModelRc::from(self.m.widget.clone()));
             art!(w);
-            w.set_i_lock(icon(svg!("lock"))); w.set_i_unlock(icon(svg!("lock-open"))); w.set_i_past(icon(svg!("eye"))); w.set_i_past_off(icon(svg!("eye-off")));
+            w.set_i_lock(icon(svg!("lock"))); w.set_i_unlock(icon(svg!("lock-open"))); w.set_i_cal(icon(svg!("calendar-days")));
             w.set_i_tasks(icon(svg!("clipboard-list"))); w.set_i_theme(icon(svg!("sun-moon"))); w.set_i_refresh(icon(svg!("refresh-cw"))); w.set_i_dash(icon(svg!("layout-dashboard")));
             self.widget = Some(w);
         }
         let w = self.widget.as_ref().unwrap();
         match self.cfg.geo {
             Some((x, y, cw, ch)) if on_screen(x, y) => { w.window().set_size(slint::PhysicalSize::new(cw, ch)); w.window().set_position(slint::PhysicalPosition::new(x, y)); }
-            _ => if let Some((_, top, right, bottom)) = win::work_area() {
-                // First run: a tall strip at the right edge, like the widget it takes after.
-                let h = ((bottom - top) * 7 / 10).max(420); let cw = (h / 2).clamp(360, 520);
-                w.window().set_size(slint::PhysicalSize::new(cw as u32, h as u32)); w.window().set_position(slint::PhysicalPosition::new(right - cw - 16, bottom - h - 16));
-            }
+            _ => if let Some((x, y, cw, ch)) = first_place() { w.window().set_size(slint::PhysicalSize::new(cw, ch)); w.window().set_position(slint::PhysicalPosition::new(x, y)); }
         }
         self.cfg.widget = true;
         self.draw();
         let w = self.widget.as_ref().unwrap();
         let _ = w.show();
         w.window().on_winit_window_event({ let mut first = true; move |_, e| {
+            if matches!(e, winit::event::WindowEvent::Moved(_) | winit::event::WindowEvent::Resized(_)) { Timer::single_shot(std::time::Duration::ZERO, || { with(|a| a.place_panel()); }); }
             if first && matches!(e, winit::event::WindowEvent::RedrawRequested) { first = false; Timer::single_shot(std::time::Duration::ZERO, || mark("frame")); }
             EventResult::Propagate
         }});
         Timer::single_shot(std::time::Duration::ZERO, || { with(|a| a.style()); });
     }
-    fn style(&self) { if let Some(w) = &self.widget { win::style_widget(w.window(), self.cfg.place, self.cfg.opacity); } }
+    /// Back to the saved place, or to the one the widget had the first time.
+    fn reset_place(&mut self) {
+        if self.widget.is_none() || !self.cfg.widget { self.show_widget(); }
+        let Some((x, y, cw, ch)) = self.cfg.home.filter(|h| on_screen(h.0, h.1)).or_else(first_place) else { return };
+        let w = self.widget.as_ref().unwrap();
+        w.window().set_size(slint::PhysicalSize::new(cw, ch)); w.window().set_position(slint::PhysicalPosition::new(x, y));
+        self.cfg.geo = Some((x, y, cw, ch)); self.cfg.save(); self.style(); self.place_panel();
+    }
+    fn keep_place(&mut self) {
+        if let Some(w) = &self.widget { let (p, z) = (w.window().position(), w.window().size()); self.cfg.geo = Some((p.x, p.y, z.width, z.height)); self.cfg.home = self.cfg.geo; self.cfg.save(); }
+    }
+    fn style(&self) {
+        if let Some(w) = &self.widget { win::style_widget(w.window(), 0, self.cfg.place, self.cfg.opacity); }
+        if let Some(p) = &self.panel { win::style_widget(p.window(), 1, self.cfg.place, self.cfg.opacity); }
+    }
     fn show_dash(&mut self) {
         // Notes change outside the app, so the lists are read again when the dashboard comes up.
         if self.notes_at.elapsed().as_secs() > 5 && !self.notes.is_empty() { self.load_notes(); }
@@ -346,7 +371,7 @@ impl App {
         bind!(d, self);
         let g = d.global::<Data>();
         macro_rules! m { ($($set:ident $f:ident),*) => { $( g.$set(ModelRc::from(self.m.$f.clone())); )* } }
-        m!(set_day_rows day, set_task_rows tasks, set_tabs tabs, set_ribbon ribbon, set_ticks ticks, set_shelf shelf, set_pills pills, set_note_back backs, set_recent recent, set_hits hits, set_log log, set_note note, set_note_links links, set_calendars cals, set_topic topic, set_months months);
+        m!(set_day_rows day, set_task_rows tasks, set_tabs tabs, set_ribbon ribbon, set_ticks ticks, set_shelf shelf, set_pills pills, set_note_back backs, set_recent recent, set_hits hits, set_log log, set_note note, set_note_links links, set_calendars cals, set_topic topic, set_months months, set_google_cals sources);
         art!(d);
         d.set_i_refresh(icon(svg!("refresh-cw"))); d.set_i_settings(icon(svg!("settings"))); d.set_i_theme(icon(svg!("sun-moon")));
         // Closing gives the dashboard's memory back. The widget and the tray icon stay.
@@ -365,7 +390,7 @@ impl App {
             post(move |a| {
                 a.problem.clear();
                 match tasks { Ok(t) => a.tasks = t, Err(e) => a.problem = e }
-                match routine { Ok(r) => a.routine = Some(r), Err(e) => { a.routine = None; if a.cfg.calendars == 0 { a.problem = format!("{} {e}", a.problem).trim().into(); } } }
+                match routine { Ok(r) => a.routine = Some(r), Err(e) => { a.routine = None; if !a.has_calendar() { a.problem = format!("{} {e}", a.problem).trim().into(); } } }
                 a.draw(); mark("data");
             });
         });
@@ -386,10 +411,17 @@ impl App {
                 post(move |a| { if let Some(c) = a.cals.get_mut(n as usize) { match r { Ok(x) => *c = (x.name, x.items, String::new()), Err(e) => c.2 = e } } a.draw(); mark("calendar"); });
             });
         }
+        if self.google_on {
+            let (on, off) = (self.cfg.cal_on.clone(), self.cfg.cal_off.clone());
+            std::thread::spawn(move || {
+                let r = sign::google_access().and_then(|k| net::google(&k, today, &on, &off));
+                post(move |a| { if !a.google_on { return; } match r { Ok(g) => { a.google = g; a.google_err.clear(); } Err(e) => a.google_err = e } a.draw(); mark("google"); });
+            });
+        }
         if self.todoist_on {
             std::thread::spawn(move || {
-                let r = secret::get(Slot::Todoist).ok_or("The Todoist key is gone. Connect it again in Settings.".to_string()).and_then(|k| net::todoist(&k));
-                post(move |a| { match r { Ok(t) => { a.todoist = t; a.todoist_err.clear(); } Err(e) => a.todoist_err = e } a.draw(); mark("todoist"); });
+                let r = sign::todoist_access().and_then(|k| net::todoist(&k));
+                post(move |a| { if !a.todoist_on { return; } match r { Ok((t, l)) => { a.todoist = t; a.lists = l; a.todoist_err.clear(); } Err(e) => a.todoist_err = e } a.draw(); mark("todoist"); });
             });
         }
     }
@@ -405,7 +437,8 @@ impl App {
         }
         // Every 15 minutes by the clock, so it also catches up right after sleep. Once a minute while something can't be reached.
         let age = self.last_net.get().and_then(|t| t.elapsed().ok()).map_or(u64::MAX, |d| d.as_secs());
-        let failing = !self.todoist_err.is_empty() || self.cals.iter().any(|c| !c.2.is_empty());
+        // A key that was refused stays refused, so only a lost connection is tried again soon.
+        let failing = [&self.todoist_err, &self.google_err].into_iter().chain(self.cals.iter().map(|c| &c.2)).any(|e| e.contains("right now"));
         if age >= if failing { 60 } else { 15 * 60 } { self.load_net(); }
         self.draw();
     }
@@ -455,7 +488,7 @@ impl App {
         let c = &mut self.cfg;
         match k {
             "days" => c.days = v.clamp(1, 7), "cutoff" => c.cutoff = v.clamp(0, 8), "past" => c.past = v != 0, "tasks" => c.tasks = v != 0, "private" => c.private = v != 0,
-            "opacity" => c.opacity = v.clamp(40, 100), "place" => c.place = v.clamp(0, 2), "locked" => c.locked = v != 0, "theme" => c.theme = v.clamp(0, 2), "hue" => c.hue = v.clamp(0, 3), "scene" => c.scene = v.clamp(0, 3), "autostart" => win::set_autostart(v != 0), _ => {}
+            "opacity" => c.opacity = v.clamp(40, 100), "place" => c.place = v.clamp(0, 2), "locked" => c.locked = v != 0, "theme" => c.theme = v.clamp(0, 2), "hue" => c.hue = v.clamp(0, 3), "month" => { c.month = v != 0; } "board" => c.board = v.clamp(0, 2), "scene" => c.scene = v.clamp(0, 3), "autostart" => self.start_err = win::set_autostart(v != 0).err().unwrap_or_default(), _ => {}
         }
         c.save(); self.draw(); self.style();
     }
@@ -499,10 +532,52 @@ impl App {
         for n in i as u8..self.cfg.calendars - 1 { if let Some(k) = secret::get(Slot::Calendar(n + 1)) { secret::set(Slot::Calendar(n), &k); } }
         self.cfg.calendars -= 1; secret::delete(Slot::Calendar(self.cfg.calendars)); self.cals.remove(i); self.cfg.save(); self.draw();
     }
+    // ---------- signing in ----------
+    fn pick_google_file(&mut self) {
+        std::thread::spawn(|| {
+            let Some(p) = win::pick_json() else { return };
+            let r = std::fs::metadata(&p).ok().filter(|m| m.len() < 20_000).and_then(|_| std::fs::read_to_string(&p).ok()).ok_or("That file couldn't be read.".to_string()).and_then(|x| sign::google_file(&x));
+            post(move |a| {
+                match r { Ok(k) => { a.google_err = if secret::set(Slot::GoogleApp, &k) { String::new() } else { "Windows wouldn't store that client.".into() }; } Err(e) => a.google_err = e }
+                a.draw();
+            });
+        });
+    }
+    /// `who` is 1 for Google and 2 for Todoist. The rest happens in the browser.
+    fn sign_in(&mut self, who: i32) {
+        self.signing = who; if who == 1 { self.google_err.clear(); } else { self.todoist_err.clear(); }
+        std::thread::spawn(move || {
+            let r = if who == 1 { sign::google() } else { sign::todoist() };
+            post(move |a| {
+                // An empty message means that a newer sign-in or Cancel took over.
+                if r.as_ref().is_err_and(|e| e.is_empty()) { return; }
+                a.signing = 0;
+                match r {
+                    Ok(()) if who == 1 => a.google_on = true, Ok(()) => { a.todoist_on = true; secret::delete(Slot::Todoist); }
+                    Err(e) if who == 1 => a.google_err = e, Err(e) => a.todoist_err = e,
+                }
+                mark("signed"); a.load_net(); a.draw(); if let Some(d) = &a.dash { win::to_front(d.window()); }
+            });
+        });
+        self.draw();
+    }
+    fn google_cal(&mut self, i: usize, on: bool) {
+        let Some(c) = self.google.cals.get_mut(i) else { return };
+        let id = c.id.clone(); c.shown = on; if !on { c.items.clear(); }
+        self.cfg.cal_on.retain(|x| *x != id); self.cfg.cal_off.retain(|x| *x != id);
+        if on { self.cfg.cal_on.push(id); } else { self.cfg.cal_off.push(id); }
+        self.cfg.save(); if on { self.load_net(); } self.draw();
+    }
     fn set_todoist(&mut self, key: &str) {
         match net::check_todoist_key(key) { Err(e) => self.todoist_err = e, Ok(k) => if secret::set(Slot::Todoist, &k) { self.todoist_err.clear(); self.todoist_on = true; self.load_net(); } else { self.todoist_err = "Windows wouldn't store that key.".into() } }
         self.draw();
     }
+}
+/// First run: a tall strip at the right edge, like the widget it takes after.
+fn first_place() -> Option<(i32, i32, u32, u32)> {
+    let (_, top, right, bottom) = win::work_area()?;
+    let h = ((bottom - top) * 7 / 10).max(420); let cw = (h / 2).clamp(360, 520);
+    Some((right - cw - 16, bottom - h - 16, cw as u32, h as u32))
 }
 fn folder(p: &str) -> String { p.rsplit_once('/').map_or("Vault".into(), |x| x.0.replace('/', ", ").replace(['-', '_'], " ")) }
 
@@ -516,13 +591,13 @@ fn on_screen(x: i32, y: i32) -> bool {
 #[cfg(not(windows))]
 fn on_screen(_: i32, _: i32) -> bool { true }
 
-macro_rules! art { ($w:expr) => {{ let a = $w.global::<Art>(); a.set_scallop(icon(svg!("scallop"))); a.set_wave(icon(svg!("wave"))); a.set_search(icon(svg!("search"))); a.set_chevron(icon(svg!("chevron-right"))); a.set_down(icon(svg!("chevron-down"))); a.set_back(icon(svg!("arrow-left"))); a.set_home(icon(svg!("house"))); }} }
+macro_rules! art { ($w:expr) => {{ let a = $w.global::<Art>(); a.set_scallop(icon(svg!("scallop"))); a.set_wave(icon(svg!("wave"))); a.set_search(icon(svg!("search"))); a.set_chevron(icon(svg!("chevron-right"))); a.set_down(icon(svg!("chevron-down"))); a.set_back(icon(svg!("arrow-left"))); a.set_close(icon(svg!("x"))); a.set_chevron_left(icon(svg!("chevron-left"))); a.set_home(icon(svg!("house"))); }} }
 use art;
 /// Both windows offer the same actions.
 macro_rules! bind { ($w:expr, $app:expr) => {{
     let g = $w.global::<Act>();
     g.on_open_note(|p| { with(|a| a.open(&p, false)); });
-    g.on_open_link(|l| if l.starts_with("https://app.todoist.com/") { win::open(&l) });
+    g.on_open_link(|l| if l.starts_with("https://app.todoist.com/") || l == "https://console.cloud.google.com/auth/clients" { win::open(&l) });
     g.on_open_in_obsidian(|| { with(|a| if let Some(r) = &a.root {
         let enc = |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_./".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
         win::open(&format!("obsidian://open?vault={}&file={}", enc(&r.file_name().unwrap_or_default().to_string_lossy()), enc(a.note_path.trim_end_matches(".md"))));
@@ -546,14 +621,28 @@ macro_rules! bind { ($w:expr, $app:expr) => {{
     g.on_add_calendar(|l| { with(|a| a.add_calendar(&l)); });
     g.on_remove_calendar(|i| { with(|a| a.remove_calendar(i as usize)); });
     g.on_set_todoist(|k| { with(|a| a.set_todoist(&k)); });
-    g.on_drop_todoist(|| { with(|a| { secret::delete(Slot::Todoist); a.todoist_on = false; a.todoist.clear(); a.todoist_err.clear(); a.draw(); }); });
+    g.on_drop_todoist(|| { with(|a| { sign::todoist_out(); a.todoist_on = false; a.todoist.clear(); a.lists.clear(); a.todoist_err.clear(); a.draw(); }); });
     g.on_drag(|shift| { with(|a| if shift || !a.cfg.locked { if let Some(w) = &a.widget { w.window().with_winit_window(|w: &winit::window::Window| { let _ = w.drag_window(); }); } }); });
     g.on_resize(|_| { with(|a| if !a.cfg.locked { if let Some(w) = &a.widget { w.window().with_winit_window(|w: &winit::window::Window| { let _ = w.drag_resize_window(winit::window::ResizeDirection::SouthEast); }); } }); });
     g.on_hide_widget(|| toggle_widget());
+    g.on_google_file(|| { with(|a| a.pick_google_file()); });
+    g.on_sign_in(|n| { with(|a| a.sign_in(n)); });
+    g.on_sign_cancel(|| { with(|a| { sign::cancel(); a.signing = 0; a.draw(); }); });
+    g.on_google_out(|| { with(|a| { sign::google_out(); a.google_on = false; a.google = Default::default(); a.google_err.clear(); a.draw(); }); });
+    g.on_google_cal(|i, on| { with(|a| a.google_cal(i as usize, on)); });
+    g.on_reset_place(|| post(|a| a.reset_place()));
+    g.on_keep_place(|| { with(|a| a.keep_place()); });
+    g.on_show_panel(|k| post(move |a| a.show_panel(k)));
+    g.on_close_panel(|| post(|a| a.close_panel()));
+    g.on_cal_move(|n| { with(|a| a.cal_move(n)); });
+    g.on_cal_pick(|n| { with(|a| a.cal_pick(n)); });
+    g.on_panel_search(|q| { with(|a| a.panel_search(&q)); });
+    g.on_panel_enter(|| { with(|a| a.panel_enter()); });
+    g.on_open_settings(|| { with(|a| { a.show_dash(); a.end_search(); a.page = 2; a.draw(); }); });
     g.on_quit(|| { let _ = slint::quit_event_loop(); });
 }} }
 use bind;
-fn toggle_widget() { with(|a| { if a.cfg.widget && a.widget.is_some() { let _ = a.widget.as_ref().unwrap().hide(); a.cfg.widget = false; } else { a.show_widget(); } a.cfg.save(); }); }
+fn toggle_widget() { with(|a| { if a.cfg.widget && a.widget.is_some() { let _ = a.widget.as_ref().unwrap().hide(); a.cfg.widget = false; a.close_panel(); } else { a.show_widget(); } a.cfg.save(); }); }
 
 fn main() -> Result<(), slint::PlatformError> {
     mark("main");
@@ -566,14 +655,17 @@ fn main() -> Result<(), slint::PlatformError> {
             if NEXT_IS_WIDGET.get() { use winit::platform::windows::WindowAttributesExtWindows; return a.with_skip_taskbar(true).with_undecorated_shadow(true); }
             a
         }).select()?;
+    // After an update from another folder, Windows still starts this copy and not the old one.
+    if win::autostart() { let _ = win::set_autostart(true); }
     let mut cfg = Config::load();
     let saved = PathBuf::from(&cfg.vault);
     let root = if !cfg.vault.is_empty() && vault::looks_like_vault(&saved) { Some(saved) } else { vault::find_vault() };
     if let Some(r) = &root { cfg.vault = r.display().to_string(); }
     let (widget, n) = (cfg.widget, cfg.calendars);
     let app = App {
-        cfg, root, widget: None, dash: None, tray: None, m: Models::default(), tasks: Default::default(), routine: None, problem: String::new(), notes: Default::default(), log: HashMap::new(),
-        cals: (0..n).map(|_| ("Reading".into(), vec![], String::new())).collect(), todoist: vec![], todoist_on: secret::get(Slot::Todoist).is_some(), todoist_err: String::new(),
+        cfg, root, widget: None, dash: None, tray: None, panel: None, side: Default::default(), m: Models::default(), tasks: Default::default(), routine: None, problem: String::new(), notes: Default::default(), log: HashMap::new(),
+        cals: (0..n).map(|_| ("Reading".into(), vec![], String::new())).collect(), todoist: vec![], lists: vec![], todoist_on: secret::get(Slot::Todoist).is_some() || secret::get(Slot::TodoistSign).is_some(), todoist_err: String::new(),
+        google: Default::default(), google_on: secret::get(Slot::Google).is_some(), google_err: String::new(), signing: 0, start_err: String::new(),
         hits_for: String::new(), asked: String::new(), eager: false, topic: String::new(), topic_line: String::new(), notes_at: std::time::Instant::now(),
         pick: 0, pill: 0, page: 0, trail: vec![], note_path: String::new(), search_line: String::new(), vault_err: String::new(), cal_err: String::new(), last_net: StdCell::new(None),
     };
@@ -586,7 +678,8 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     #[cfg(windows)]
     if cfg!(feature = "testkit") && std::env::var_os("VAULTDESK_NOTRAY").is_some() {} else if let Ok(t) = Tray::new() {
-        t.on_dashboard(|| { with(|a| a.show_dash()); }); t.on_widget(toggle_widget); t.on_refresh(|| { with(|a| { a.load_vault(); a.load_notes(); a.load_net(); }); }); t.on_quit(|| { let _ = slint::quit_event_loop(); });
+        t.on_dashboard(|| { with(|a| a.show_dash()); }); t.on_widget(toggle_widget); t.on_reset(|| { with(|a| a.reset_place()); }); t.set_starts(win::autostart());
+        t.on_start(|| { with(|a| { let on = !win::autostart(); a.set_opt("autostart", on as i32); if let Some(t) = &a.tray { t.set_starts(win::autostart()); } if !a.start_err.is_empty() { a.show_dash(); a.page = 2; a.draw(); } }); }); t.on_refresh(|| { with(|a| { a.load_vault(); a.load_notes(); a.load_net(); }); }); t.on_quit(|| { let _ = slint::quit_event_loop(); });
         if t.show().is_ok() { with(|a| a.tray = Some(t)); }
     }
     let beat = Timer::default();

@@ -145,10 +145,10 @@ export component Widget inherits Window {
     default-font-family: Theme.font;
     preferred-width: 360px; preferred-height: 720px;
     min-width: 290px; min-height: 260px;
-    in property <image> i-lock; in property <image> i-unlock; in property <image> i-past; in property <image> i-past-off;
+    in property <image> i-lock; in property <image> i-unlock; in property <image> i-cal;
     in property <image> i-tasks; in property <image> i-theme; in property <image> i-refresh; in property <image> i-dash;
-    property <string> tip: b1.hover ? (Data.opts.locked ? "Unlock to move" : "Lock in place") : b2.hover ? (Data.opts.past ? "Hide past blocks" : "Show past blocks")
-        : b3.hover ? (Data.opts.tasks ? "Hide tasks" : "Show tasks") : b4.hover ? "Light or dark" : b5.hover || wheel.has-hover ? "Refresh. Scroll: " + Data.opts.days + (Data.opts.days == 1 ? " day" : " days") : b6.hover ? "Dashboard" : "";
+    property <string> tip: b1.hover ? (Data.opts.locked ? "Unlock to move" : "Lock in place") : b2.hover ? (Data.panel == 1 ? "Close calendar" : "Calendar")
+        : b3.hover ? (Data.panel == 2 ? "Close task board" : "Task board") : b4.hover ? "Light or dark" : b5.hover || wheel.has-hover ? "Refresh. Scroll: " + Data.opts.days + (Data.opts.days == 1 ? " day" : " days") : b6.hover ? "Dashboard" : "";
 
     if root.scenic: Image { source: Art.scene; width: max(800px, root.width); height: 520px; image-fit: cover; x: (root.width - self.width) / 2; y: root.height - self.height; }
     VerticalLayout {
@@ -164,10 +164,11 @@ export component Widget inherits Window {
             HorizontalLayout {
                 y: 11px; height: 31px; padding-left: 18px; padding-right: 10px; spacing: 0px;
                 Label { text: root.tip != "" ? root.tip : Data.date; font-weight: root.tip != "" ? 500 : 800; font-size: root.tip != "" ? 14px : 17px; color: root.tip != "" ? Theme.soft : Theme.ink; horizontal-stretch: 1; overflow: elide; }
-                b1 := IconButton { name: Data.opts.locked ? "Unlock the widget" : "Lock the widget"; size: 31px; icon: Data.opts.locked ? root.i-lock : root.i-unlock; clicked => { Act.set-opt("locked", Data.opts.locked ? 0 : 1); } }
-                b2 := IconButton { name: "Past blocks"; size: 31px; icon: Data.opts.past ? root.i-past : root.i-past-off; on: Data.opts.past; clicked => { Act.set-opt("past", Data.opts.past ? 0 : 1); } }
-                b3 := IconButton { name: "Tasks"; size: 31px; icon: root.i-tasks; on: Data.opts.tasks; clicked => { Act.set-opt("tasks", Data.opts.tasks ? 0 : 1); } }
-                b4 := IconButton { visible: root.width > 330px; width: self.visible ? 31px : 0px; name: "Light or dark"; size: 31px; icon: root.i-theme; clicked => { Act.set-opt("theme", Theme.dark ? 1 : 2); } }
+                b1 := IconButton { name: Data.opts.locked ? "Unlock the widget" : "Lock the widget"; size: 31px; icon: Data.opts.locked ? root.i-lock : root.i-unlock; clicked => { Act.set-opt("locked", Data.opts.locked ? 0 : 1); } other(n) => { if (n == 1) { Act.keep-place(); } else { Act.reset-place(); } } }
+                // The same clicks as in Agenda Widget: left opens, the wheel hides, right goes to the settings.
+                b2 := IconButton { name: "Calendar"; size: 31px; icon: root.i-cal; selected: Data.panel == 1; clicked => { Act.show-panel(1); } other(n) => { if (n == 1) { Act.set-opt("past", Data.opts.past ? 0 : 1); } else { Act.open-settings(); } } }
+                b3 := IconButton { name: "Task board"; size: 31px; icon: root.i-tasks; selected: Data.panel == 2; clicked => { Act.show-panel(2); } other(n) => { if (n == 1) { Act.set-opt("tasks", Data.opts.tasks ? 0 : 1); } else { Act.open-settings(); } } }
+                b4 := IconButton { visible: root.width > 330px; width: self.visible ? 31px : 0px; name: "Light or dark"; size: 31px; icon: root.i-theme; clicked => { Act.set-opt("theme", Theme.dark ? 1 : 2); } other(n) => { if (n == 2) { Act.open-settings(); } } }
                 b5 := IconButton { name: "Refresh"; size: 31px; icon: root.i-refresh; clicked => { Act.refresh(); }
                     wheel := TouchArea { clicked => { Act.refresh(); } mouse-cursor: pointer; scroll-event(e) => { Act.set-opt("days", Data.opts.days + (e.delta-y > 0 ? 1 : -1)); accept } } }
                 b6 := IconButton { name: "Open the dashboard"; size: 31px; icon: root.i-dash; clicked => { Act.dashboard(); } }

@@ -1,6 +1,6 @@
 [package]
 name = "vault-desk"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "A small desktop agenda widget and dashboard that reads an Obsidian vault from disk"
 license = "GPL-3.0-only"
@@ -20,14 +20,15 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rrule = "0.14"
 chrono-tz = "0.10"
+ring = "0.17"
 ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier", "gzip"] }
 
 [target.'cfg(windows)'.dependencies]
 slint = { version = "=1.19.1", default-features = false, features = ["system-tray"] }
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Accessibility",
-  "Win32_Graphics_Dwm", "Win32_Security_Credentials", "Win32_System_Registry", "Win32_System_Threading",
-  "Win32_Security", "Win32_Storage_FileSystem" ] }
+  "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security_Credentials", "Win32_System_Registry", "Win32_System_Threading",
+  "Win32_Security", "Win32_UI_Controls_Dialogs", "Win32_Storage_FileSystem" ] }
 
 [build-dependencies]
 slint-build = "=1.19.1"

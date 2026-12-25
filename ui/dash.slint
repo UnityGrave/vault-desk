@@ -295,18 +295,19 @@ component SettingsPage inherits HorizontalLayout {
     spacing: 12px;
     Card { horizontal-stretch: 1; preferred-width: 100px; VerticalLayout { padding: 22px; padding-right: 10px; padding-bottom: 0px; Column {
         HorizontalLayout { Heading { text: "Look"; horizontal-stretch: 1; } TextButton { text: "Done"; strong: true; clicked => { Act.settings(); } } }
+        Setting { title: "Start with Windows"; note: Data.start-error != "" ? Data.start-error : "Opens the widget by itself when you turn on the PC."; Onoff { now: Data.opts.autostart; set(v) => { Act.set-opt("autostart", v); } } }
         Setting { title: "Color"; HorizontalLayout { spacing: 8px; for c[i] in Theme.swatches: Press { name: ["Purple", "Teal", "Red", "Amber"][i]; width: 36px; height: 36px; border-radius: 18px; border-width: Data.opts.hue == i ? 3px : 0px; border-color: Theme.ink; background: c; clicked => { Act.set-opt("hue", i); } } } }
         Setting { title: "Light or dark"; Choice { names: ["Same as Windows", "Light", "Dark"]; value: Data.opts.theme; chosen(i) => { Act.set-opt("theme", i); } } }
         Setting { title: "Background"; Choice { names: ["Plain", "Night train", "Lake", "City"]; value: Data.opts.scene; chosen(i) => { Act.set-opt("scene", i); } } }
         VerticalLayout { padding-top: 16px; Heading { text: "Widget"; } }
         Setting { title: "Show the widget"; note: "The small agenda that sits on your desktop."; TextButton { text: "Show or hide"; clicked => { Act.hide-widget(); } } }
         Setting { title: "Where it sits"; note: "On the desktop keeps it behind your other windows."; Choice { names: ["On the desktop", "Normal", "Always on top"]; value: Data.opts.place; chosen(i) => { Act.set-opt("place", i); } } }
+        Setting { title: "Its place"; note: "Put it back returns a moved widget to where it was, or to the spot you saved."; HorizontalLayout { spacing: 8px; TextButton { text: "Save this spot"; clicked => { Act.keep-place(); } } TextButton { text: "Put it back"; clicked => { Act.reset-place(); } } } }
         Setting { title: "Days to show"; Step { text: Data.opts.days; go(n) => { Act.set-opt("days", Data.opts.days + n); } } }
         Setting { title: "The day ends at"; note: "Until then the app still counts it as the same day."; Step { text: Data.opts.cutoff == 0 ? "Midnight" : Data.opts.cutoff + " AM"; go(n) => { Act.set-opt("cutoff", Data.opts.cutoff + n); } } }
         Setting { title: "Opacity"; Step { text: Data.opts.opacity + "%"; go(n) => { Act.set-opt("opacity", Data.opts.opacity + n * 5); } } }
         Setting { title: "Show past blocks"; Onoff { now: Data.opts.past; set(v) => { Act.set-opt("past", v); } } }
         Setting { title: "Show health and money tasks"; note: "Off by default, in case someone can see your screen. Search also skips personal, health, finance, people and visa notes while this is off."; Onoff { now: Data.opts.private; set(v) => { Act.set-opt("private", v); } } }
-        Setting { title: "Start with Windows"; Onoff { now: Data.opts.autostart; set(v) => { Act.set-opt("autostart", v); } } }
     } } }
     Card { horizontal-stretch: 1; preferred-width: 100px; VerticalLayout { padding: 22px; padding-right: 10px; padding-bottom: 0px; Column {
         Heading { text: "Vault folder"; }
@@ -315,18 +316,40 @@ component SettingsPage inherits HorizontalLayout {
             HorizontalLayout { spacing: 8px; vp := LineEdit { placeholder-text: "Paste another folder"; font-size: 14px; height: 34px; } TextButton { text: "Use this folder"; clicked => { Act.set-vault(vp.text); } } }
             if Data.vault-error != "": Label { text: Data.vault-error; font-size: 14px; color: Theme.late; wrap: word-wrap; }
         }
-        Heading { text: "Google Calendar"; }
-        VerticalLayout { padding-top: 8px; padding-bottom: 22px; spacing: 8px;
+        Heading { text: "Google Calendar and Google Tasks"; }
+        VerticalLayout { padding-top: 8px; padding-bottom: 14px; spacing: 8px;
+            Label { text: Data.google-line; font-size: 14px; color: Theme.soft; wrap: word-wrap; }
+            if Data.google-state == 2: VerticalLayout {
+                for c[i] in Data.google-cals: HorizontalLayout { height: 36px; spacing: 8px; Label { text: c.name; font-weight: 500; horizontal-stretch: 1; overflow: elide; } VerticalLayout { alignment: center; Onoff { now: c.on; set(v) => { Act.google-cal(i, v == 1); } } } }
+            }
+            HorizontalLayout { alignment: start; spacing: 8px;
+                if Data.signing == 1: Label { text: "Waiting for you in the browser."; font-weight: 500; }
+                if Data.signing == 1: TextButton { text: "Cancel"; clicked => { Act.sign-cancel(); } }
+                if Data.signing != 1 && Data.google-state == 1: TextButton { text: "Sign in with Google"; strong: true; clicked => { Act.sign-in(1); } }
+                if Data.signing != 1 && Data.google-state == 0: TextButton { text: "Open Google Cloud"; clicked => { Act.open-link("https://console.cloud.google.com/auth/clients"); } }
+                if Data.signing != 1 && Data.google-state < 2: TextButton { text: Data.google-state == 0 ? "Choose client file" : "Use another file"; strong: Data.google-state == 0; clicked => { Act.google-file(); } }
+                if Data.signing != 1 && Data.google-state == 2 && Data.google-error != "": TextButton { text: "Sign in again"; strong: true; clicked => { Act.sign-in(1); } }
+                if Data.google-state == 2: TextButton { text: "Disconnect"; clicked => { Act.google-out(); } }
+            }
+            if Data.google-error != "": Label { text: Data.google-error; font-size: 14px; color: Theme.late; wrap: word-wrap; }
+        }
+        VerticalLayout { padding-bottom: 22px; spacing: 8px;
             Label { text: Data.calendar-line; font-size: 14px; color: Theme.soft; wrap: word-wrap; }
             for c[i] in Data.calendars: HorizontalLayout { spacing: 8px; Label { text: c.title; font-weight: 500; horizontal-stretch: 1; overflow: elide; } Label { text: c.sub; font-size: 14px; color: Theme.soft; } TextButton { text: "Disconnect"; clicked => { Act.remove-calendar(i); } } }
-            HorizontalLayout { spacing: 8px; cl := LineEdit { placeholder-text: "Paste the secret iCal address"; input-type: password; font-size: 14px; height: 34px; } TextButton { text: "Connect calendar"; strong: true; clicked => { Act.add-calendar(cl.text); cl.text = ""; } } }
+            HorizontalLayout { spacing: 8px; cl := LineEdit { placeholder-text: "Paste the secret iCal address"; input-type: password; font-size: 14px; height: 34px; } TextButton { text: "Connect calendar"; clicked => { Act.add-calendar(cl.text); cl.text = ""; } } }
             if Data.calendar-error != "": Label { text: Data.calendar-error; font-size: 14px; color: Theme.late; wrap: word-wrap; }
         }
         Heading { text: "Todoist"; }
         VerticalLayout { padding-top: 8px; padding-bottom: 22px; spacing: 8px;
             Label { text: Data.todoist-line; font-size: 14px; color: Theme.soft; wrap: word-wrap; }
-            if !Data.todoist-on: HorizontalLayout { spacing: 8px; tk := LineEdit { placeholder-text: "Paste your API token"; input-type: password; font-size: 14px; height: 34px; } TextButton { text: "Connect Todoist"; strong: true; clicked => { Act.set-todoist(tk.text); tk.text = ""; } } }
-            if Data.todoist-on: HorizontalLayout { alignment: start; TextButton { text: "Disconnect"; clicked => { Act.drop-todoist(); } } }
+            if !Data.todoist-on || Data.signing == 2: HorizontalLayout { alignment: start; spacing: 8px;
+                if Data.signing == 2: Label { text: "Waiting for you in the browser."; font-weight: 500; }
+                if Data.signing == 2: TextButton { text: "Cancel"; clicked => { Act.sign-cancel(); } }
+                if Data.signing != 2: TextButton { text: "Sign in with Todoist"; strong: true; clicked => { Act.sign-in(2); } }
+            }
+            if !Data.todoist-on: Label { text: "Or paste an API token from Todoist's Settings, Integrations, Developer. A token can do anything in your Todoist, so paste it only here."; font-size: 14px; color: Theme.soft; wrap: word-wrap; }
+            if !Data.todoist-on: HorizontalLayout { spacing: 8px; tk := LineEdit { placeholder-text: "Paste your API token"; input-type: password; font-size: 14px; height: 34px; } TextButton { text: "Use this token"; clicked => { Act.set-todoist(tk.text); tk.text = ""; } } }
+            if Data.todoist-on: HorizontalLayout { alignment: start; spacing: 8px; if Data.todoist-error != "" && Data.signing != 2: TextButton { text: "Sign in again"; strong: true; clicked => { Act.sign-in(2); } } TextButton { text: "Disconnect"; clicked => { Act.drop-todoist(); } } }
             if Data.todoist-error != "": Label { text: Data.todoist-error; font-size: 14px; color: Theme.late; wrap: word-wrap; }
         }
         Label { text: "Keys are kept in Windows Credential Manager, never in the vault. The app only reads: it can't change your notes, calendar or tasks."; font-size: 14px; color: Theme.soft; wrap: word-wrap; }

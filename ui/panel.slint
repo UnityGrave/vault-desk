@@ -1,0 +1,226 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Label, Press, IconButton, TextButton, Card, Art } from "theme.slint";
+import { Data, Act, CalDay, Chip, Job, Lane } from "types.slint";
+import { AgendaRow } from "widget.slint";
+
+/// A few choices in one pill.
+component Picks inherits Rectangle {
+    in property <[string]> names; in property <int> value;
+    callback picked(int);
+    height: 38px; border-radius: 19px; background: Theme.card; horizontal-stretch: 0;
+    HorizontalLayout { padding: 4px; spacing: 2px;
+        for n[i] in names: Press { name: n; border-radius: 15px; selected: i == value;
+            background: self.selected ? Theme.accent : self.hover ? Theme.tone : transparent;
+            HorizontalLayout { padding-left: 14px; padding-right: 14px; Label { text: n; font-size: 14px; font-weight: 500; color: i == value ? Theme.on-accent : Theme.ink; } }
+            clicked => { root.picked(i); }
+        }
+    }
+}
+
+component Find inherits Rectangle {
+    in property <string> hint;
+    callback leave();
+    public function grab() { input.focus(); }
+    height: 38px; border-radius: 19px; background: Theme.card;
+    border-width: input.has-focus ? 2px : 0px; border-color: Theme.accent;
+    TouchArea { mouse-cursor: text; clicked => { input.focus(); } }
+    HorizontalLayout { padding-left: 15px; padding-right: 14px; spacing: 10px;
+        VerticalLayout { alignment: center; Image { source: Art.search; width: 16px; height: 16px; colorize: Theme.soft; } }
+        Rectangle { horizontal-stretch: 1; clip: true;
+            input := TextInput {
+                x: 0; width: parent.width; height: parent.height; vertical-alignment: center; single-line: true;
+                font-family: Theme.font; font-size: 14.5px; color: Theme.ink; selection-background-color: Theme.accent; selection-foreground-color: Theme.on-accent;
+                text <=> Data.panel-query;
+                accessible-role: text-input; accessible-label: root.hint;
+                edited => { Act.panel-search(self.text); }
+                accepted => { Act.panel-enter(); }
+                // Esc empties the box first, and closes the panel when the box is empty.
+                key-pressed(e) => { if (e.text == Key.Escape) { if (Data.panel-query == "") { Act.close-panel(); } else { Data.panel-query = ""; Act.panel-search(""); root.leave(); } return accept; } reject }
+            }
+            if Data.panel-query == "": Label { x: 0; text: root.hint; font-size: 14.5px; color: Theme.soft; overflow: elide; width: parent.width; }
+        }
+    }
+}
+
+component ChipBox inherits Rectangle {
+    in property <Chip> c; in property <bool> one-line;
+    property <color> hue: Theme.kinds[c.hue];
+    border-radius: 7px;
+    background: c.slim && !c.task ? Theme.second : c.current ? Theme.tone : Theme.fill;
+    if !c.slim: Rectangle { x: 5px; y: 5px; width: 3px; height: parent.height - 10px; border-radius: 1.5px; background: hue; }
+    if c.task: Rectangle { x: 7px; width: 7px; height: 7px; border-radius: 3.5px; background: c.current ? Theme.accent : c.past ? Theme.late : Theme.accent; }
+    VerticalLayout { padding-left: c.slim && !c.task ? 9px : c.task ? 20px : 14px; padding-right: 7px; alignment: center;
+        Label { text: c.title; font-size: 13.5px; font-weight: c.slim || c.current ? 700 : 500; overflow: elide; color: c.slim && !c.task ? Theme.on-accent : c.past && !c.task ? Theme.soft : Theme.ink; }
+        if !c.slim && !one-line: Label { text: c.time; font-size: 12.5px; color: Theme.soft; overflow: elide; }
+    }
+}
+
+component DayBox inherits Press {
+    in property <CalDay> d; in property <bool> one-line;
+    name: d.name + ", " + d.chips.length + (d.chips.length == 1 ? " item" : " items");
+    selected: d.picked;
+    clip: true;
+    background: self.hover || d.picked ? Theme.card.mix(Theme.tone, 0.45) : d.dim ? Theme.card.mix(Theme.bg, 0.45) : Theme.card;
+    property <length> slim: 25px;
+    property <length> tall: one-line ? 25px : 44px;
+    property <length> room: self.height - 38px;
+    property <int> n: d.chips.length;
+    // How many chips fit, with a line kept for "5 more" when they don't all fit.
+    property <length> less: room - 20px;
+    property <int> fit: d.slim * slim + (n - d.slim) * tall <= room ? n : max(0, d.slim * slim >= less ? floor(less / slim) : d.slim + floor((less - d.slim * slim) / tall));
+    Rectangle { x: 8px; y: 7px; height: 24px; width: max(24px, nl.preferred-width + (d.today ? 16px : 0px)); border-radius: 12px; background: d.today ? Theme.accent : transparent;
+        nl := Label { x: d.today ? (parent.width - self.width) / 2 : 3px; text: d.name; font-size: 14.5px; font-weight: 700; color: d.today ? Theme.on-accent : d.dim || d.past ? Theme.soft : Theme.ink; }
+    }
+    for c[i] in d.chips: Rectangle {
+        x: 6px; width: parent.width - 12px;
+        y: 35px + (i < d.slim ? i * slim : d.slim * slim + (i - d.slim) * tall);
+        height: (i < d.slim ? slim : tall) - 3px;
+        if i < fit: ChipBox { c: c; one-line: root.one-line; width: 100%; height: 100%; }
+    }
+    if fit < n: Label { x: 14px; y: 35px + (fit < d.slim ? fit * slim : d.slim * slim + (fit - d.slim) * tall); height: 18px; text: (n - fit) + " more"; font-size: 13px; font-weight: 700; color: Theme.accent; }
+    if d.picked: Rectangle { border-width: 2px; border-color: Theme.accent; border-radius: root.border-radius; }
+}
+
+component Calendar inherits VerticalLayout {
+    spacing: 6px;
+    HorizontalLayout { spacing: 10px;
+        VerticalLayout { spacing: 6px; horizontal-stretch: 1;
+            HorizontalLayout { spacing: 3px; height: 20px;
+                for n in ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]: Label { text: n; font-size: 13.5px; font-weight: 700; horizontal-alignment: center; horizontal-stretch: 1; width: (root.width - (side.wide ? 370px : 0px) - 18px) / 7; }
+            }
+            grid := TouchArea {
+                vertical-stretch: 1;
+                property <length> cw: (self.width - 18px) / 7;
+                property <length> ch: (self.height - (Data.cal-weeks - 1) * 3px) / Data.cal-weeks;
+                property <int> last: Data.cal-weeks * 7 - 1;
+                // One step per notch, however fine the wheel reports it.
+                property <length> turned;
+                scroll-event(e) => {
+                    self.turned += e.delta-y;
+                    if (self.turned >= 50px) { self.turned = 0px; Act.cal-move(-1); } else if (self.turned <= -50px) { self.turned = 0px; Act.cal-move(1); }
+                    accept
+                }
+                for d[i] in Data.cal: DayBox {
+                    d: d; one-line: Data.cal-month;
+                    x: mod(i, 7) * (grid.cw + 3px); y: floor(i / 7) * (grid.ch + 3px); width: grid.cw; height: grid.ch;
+                    border-radius: Theme.small;
+                    border-top-left-radius: i == 0 ? 20px : Theme.small; border-top-right-radius: i == 6 ? 20px : Theme.small;
+                    border-bottom-left-radius: i == grid.last - 6 ? 20px : Theme.small; border-bottom-right-radius: i == grid.last ? 20px : Theme.small;
+                    clicked => { Act.cal-pick(d.id); }
+                }
+            }
+        }
+        side := Rectangle {
+            property <bool> wide: Data.cal-day-title != "";
+            width: wide ? 360px : 0px; clip: true; visible: wide;
+            if side.wide: Card {
+                VerticalLayout { padding: 14px; padding-top: 10px; spacing: 6px;
+                    HorizontalLayout { height: 38px; Label { text: Data.cal-day-title; font-size: 18px; font-weight: 800; horizontal-stretch: 1; overflow: elide; }
+                        VerticalLayout { alignment: center; IconButton { name: "Close this day"; icon: Art.close; clicked => { Act.cal-pick(-9999); } } } }
+                    sv := ScrollView { horizontal-scrollbar-policy: always-off; vertical-stretch: 1;
+                        VerticalLayout { alignment: start; width: sv.visible-width; for it in Data.cal-day: AgendaRow { r: it; stacked: true; } } }
+                }
+            }
+        }
+    }
+    if Data.cal-line != "": HorizontalLayout { height: 38px; spacing: 12px; alignment: start;
+        Card { border-radius: 19px; HorizontalLayout { padding-left: 16px; padding-right: 16px; Label { text: Data.cal-line; font-size: 14px; overflow: elide; } } }
+        VerticalLayout { alignment: center; TextButton { text: "Connect Google"; strong: true; clicked => { Act.open-settings(); } } }
+    }
+}
+
+component JobCard inherits Press {
+    in property <Job> j;
+    property <bool> open;
+    property <string> id: j.title + j.path + j.link;
+    changed id => { root.open = false; }
+    name: j.title;
+    height: jl.preferred-height; border-radius: 14px;
+    background: self.hover ? Theme.tone : Theme.fill;
+    clicked => { root.open = !root.open; }
+    jl := VerticalLayout { padding: 11px; padding-left: 14px; padding-right: 12px; spacing: 3px;
+        Label { text: j.title; font-size: 15px; font-weight: 500; wrap: word-wrap; }
+        if j.when != "": Label { text: j.when; font-size: 13.5px; font-weight: 700; color: j.late ? Theme.late : j.today ? Theme.accent : Theme.soft; overflow: elide; }
+        if j.where != "": Label { text: j.where; font-size: 13.5px; color: Theme.soft; overflow: elide; }
+        if j.text != "" && !open: Label { text: j.text; font-size: 13.5px; color: Theme.soft; wrap: word-wrap; overflow: elide; max-height: 54px; vertical-alignment: top; }
+        if j.text != "" && open: Label { text: j.text; font-size: 13.5px; color: Theme.soft; wrap: word-wrap; }
+        if open && j.note != "": Label { text: j.note; font-size: 13.5px; color: Theme.soft; wrap: word-wrap; }
+        if open: HorizontalLayout { spacing: 16px; alignment: start;
+            if j.path != "": Press { name: "Open the note"; height: 28px; Label { text: "Open the note"; font-size: 14px; color: Theme.accent; font-weight: 700; } clicked => { Act.open-note(j.path); } }
+            if j.link != "": Press { name: "Open in Todoist"; height: 28px; Label { text: "Open in Todoist"; font-size: 14px; color: Theme.accent; font-weight: 700; } clicked => { Act.open-link(j.link); } }
+        }
+    }
+}
+
+component Board inherits Rectangle {
+    property <int> n: Data.lanes.length;
+    property <length> cw: max(250px, min(400px, (self.width - (n - 1) * 10px) / max(1, n)));
+    clip: true;
+    sc := ScrollView {
+        width: 100%; height: 100%; vertical-scrollbar-policy: always-off;
+        horizontal-scrollbar-policy: root.n * (root.cw + 10px) - 10px > root.width + 1px ? always-on : always-off;
+        content-width: max(root.width, root.n * (root.cw + 10px) - 10px); content-height: self.visible-height;
+        for l[i] in Data.lanes: Card {
+            x: i * (root.cw + 10px); y: 0; width: root.cw;
+            property <length> full: list.preferred-height + 64px;
+            height: min(sc.visible-height, max(96px, full)); clip: true;
+            HorizontalLayout { y: 0; height: 50px; padding-left: 18px; padding-right: 18px; spacing: 8px;
+                Label { text: l.name; font-size: 17px; font-weight: 800; overflow: elide; horizontal-stretch: 1; }
+                Label { text: l.count; font-size: 14px; color: Theme.soft; font-weight: 700; }
+            }
+            if l.count == 0: Label { x: 18px; y: 50px; height: 28px; text: Data.panel-query == "" ? "No open tasks" : "No match"; font-size: 14px; color: Theme.soft; }
+            lv := ScrollView { x: 0; y: 50px; width: parent.width; height: parent.height - 58px; horizontal-scrollbar-policy: always-off;
+                list := VerticalLayout { width: lv.visible-width; padding-left: 10px; padding-right: 10px; spacing: 5px; alignment: start;
+                    for j in l.jobs: JobCard { j: j; } }
+            }
+        }
+    }
+}
+
+/// Opens beside the widget and fills the rest of the screen's width.
+export component Panel inherits Window {
+    property <int> pref: Theme.pref;
+    changed pref => { Theme.apply(); }
+    property <bool> dark: Theme.dark;
+    changed dark => { Act.repaint(); }
+    property <bool> scenic: Data.opts.scene > 0;
+    init => { Theme.apply(); }
+    title: "Vault Desk panel";
+    no-frame: true;
+    always-on-top: Data.opts.place == 2;
+    background: scenic ? @linear-gradient(180deg, Art.top, Art.bottom) : Theme.bg;
+    default-font-family: Theme.font;
+    preferred-width: 1200px; preferred-height: 720px;
+    forward-focus: keys;
+    property <bool> roomy: root.width > 900px;
+
+    if root.scenic: Image { source: Art.scene; width: max(2560px, root.width); height: 520px; image-fit: cover; x: (root.width - self.width) / 2; y: root.height - self.height; }
+    keys := FocusScope {
+        x: 0; y: 0; width: root.width; height: root.height;
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { Act.close-panel(); return accept; }
+            if (Data.panel == 1 && (e.text == Key.RightArrow || e.text == Key.PageDown)) { Act.cal-move(2); return accept; }
+            if (Data.panel == 1 && (e.text == Key.LeftArrow || e.text == Key.PageUp)) { Act.cal-move(-2); return accept; }
+            if (Data.panel == 1 && e.text == Key.Home) { Act.cal-move(0); return accept; }
+            if (e.text == "/" || (e.modifiers.control && (e.text == "f" || e.text == "k"))) { find.grab(); return accept; }
+            reject
+        }
+        VerticalLayout {
+            x: 0; y: 0; width: root.width; height: root.height;
+            padding: 14px; padding-top: 10px; spacing: 8px;
+            HorizontalLayout { height: 40px; spacing: 8px; padding-left: 8px;
+                Label { text: Data.panel == 1 ? Data.cal-title : "Tasks"; font-size: 22px; font-weight: 800; overflow: elide; }
+                if Data.panel == 1: VerticalLayout { alignment: center; IconButton { name: "Earlier"; plate: true; icon: Art.chevron-left; clicked => { Act.cal-move(-2); } } }
+                if Data.panel == 1: VerticalLayout { alignment: center; IconButton { name: "Later"; plate: true; icon: Art.chevron; clicked => { Act.cal-move(2); } } }
+                if Data.panel == 1: VerticalLayout { alignment: center; TextButton { text: "Today"; clicked => { Act.cal-move(0); } } }
+                Label { text: Data.panel == 1 ? Data.cal-hits : Data.board-line; font-size: 14.5px; font-weight: 500; horizontal-stretch: 1; overflow: elide; min-width: 0px; }
+                find := Find { width: root.roomy ? 280px : 170px; hint: Data.panel == 1 ? "Search events" : "Search tasks"; leave => { keys.focus(); } }
+                if Data.panel == 1: Picks { names: ["Weeks", "Month"]; value: Data.cal-month ? 1 : 0; picked(i) => { Act.set-opt("month", i); } }
+                if Data.panel == 2: Picks { names: Data.board-parts ? ["List", "Due date", "Parent task"] : ["List", "Due date"]; value: Data.board; picked(i) => { Act.set-opt("board", i); } }
+                VerticalLayout { alignment: center; IconButton { name: "Close"; plate: true; size: 36px; icon: Art.close; clicked => { Act.close-panel(); } } }
+            }
+            if Data.panel == 1: Calendar { vertical-stretch: 1; }
+            if Data.panel == 2: Board { vertical-stretch: 1; }
+        }
+    }
+}

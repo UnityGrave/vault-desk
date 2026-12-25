@@ -1,8 +1,8 @@
 //! Keys live in Windows Credential Manager, under this Windows account. They are never written to a file,
 //! the vault or a log, and Settings only ever shows whether one is there.
 #[derive(Clone, Copy, PartialEq)]
-pub enum Slot { Calendar(u8), Todoist }
-impl Slot { fn name(self) -> String { match self { Slot::Calendar(n) => format!("VaultDesk/google-calendar-{n}"), Slot::Todoist => "VaultDesk/todoist".into() } } }
+pub enum Slot { Calendar(u8), Todoist, TodoistSign, Google, GoogleApp }
+impl Slot { fn name(self) -> String { match self { Slot::Calendar(n) => format!("VaultDesk/google-calendar-{n}"), Slot::Todoist => "VaultDesk/todoist".into(), Slot::TodoistSign => "VaultDesk/todoist-sign-in".into(), Slot::Google => "VaultDesk/google-sign-in".into(), Slot::GoogleApp => "VaultDesk/google-client".into() } } }
 
 #[cfg(windows)]
 mod os {
@@ -36,7 +36,9 @@ mod os {
 mod os {
     use std::{collections::HashMap, sync::Mutex};
     static M: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
-    pub fn get(n: &str) -> Option<String> { M.lock().unwrap().as_ref()?.get(n).cloned() }
+    pub fn get(n: &str) -> Option<String> { M.lock().unwrap().as_ref().and_then(|m| m.get(n).cloned()).or_else(|| stand_in(n)) }
+    /// With a stand-in server there is something to connect to from the start.
+    fn stand_in(n: &str) -> Option<String> { (cfg!(feature = "testkit") && std::env::var_os("VAULTDESK_NET").is_some() && !n.contains("sign-in") && !n.contains("client")).then(|| if n.contains("todoist") { "0123456789abcdef0123456789abcdef01234567".into() } else { "https://calendar.google.com/calendar/ical/test/private-0000/basic.ics".into() }) }
     pub fn set(n: &str, v: &str) -> bool { M.lock().unwrap().get_or_insert_with(HashMap::new).insert(n.into(), v.into()); true }
     pub fn del(n: &str) { if let Some(m) = M.lock().unwrap().as_mut() { m.remove(n); } }
 }

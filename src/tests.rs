@@ -34,7 +34,7 @@ const R: &str = r#"{"updated":"2026-12-25","defaultMode":"break","days":[
     assert_eq!(strip_icon("日本語"), "日本語"); assert_eq!(strip_icon("(Group) x"), "(Group) x");
     assert_eq!(drop_date_prefix("Jan 4: Buy it"), "Buy it"); assert_eq!(drop_date_prefix("Note: Buy it"), "Note: Buy it"); assert_eq!(drop_date_prefix("Marker 3: x"), "x".replace('x', "x"));
 }
-fn task(title: &str, due: Option<&str>, tdst: bool, private: bool) -> vault::Task { vault::Task { title: title.into(), due: due.map(d), private, high: false, text: String::new(), note: if tdst { String::new() } else { "n.md".into() }, todoist: tdst.then(|| "1".into()), other_due: None } }
+fn task(title: &str, due: Option<&str>, tdst: bool, private: bool) -> vault::Task { vault::Task { title: title.into(), due: due.map(d), private, high: false, text: String::new(), note: if tdst { String::new() } else { "n.md".into() }, app: if tdst { "Todoist" } else { "" }, todoist: tdst.then(|| "1".into()), other_due: None, list: "School".into(), parent: String::new() } }
 #[test] fn the_same_task_in_both_places_shows_once() {
     let v = [task("Print the form for the Jan 8 trip", Some("2027-01-06"), false, true), task("Secret", None, false, true), task("Old", Some("2026-08-01"), false, false)];
     let td = [task("Print the form for the Jan 8 trip", Some("2027-01-05"), true, false)];
@@ -69,7 +69,7 @@ BEGIN:VEVENT\r\nDTSTART;TZID=Asia/Manila:20200101T080000\r\nDTEND;TZID=Asia/Mani
 }
 #[test] fn todoist_answer() {
     let v = serde_json::json!({"results":[{"id":"6X","content":"Jan 4: Buy **it**","description":"","checked":false,"priority":4,"due":{"date":"2027-01-04","string":"Jan 4"}},{"id":"7","content":"Done","checked":true,"due":null},{"id":"8","content":"With time","checked":false,"due":{"date":"2027-01-05T09:00:00"}}],"next_cursor":null});
-    let x = net::parse_todoist(&v).unwrap();
+    let x = net::parse_todoist(v["results"].as_array().unwrap(), &[]).0;
     assert_eq!(x.iter().map(|t| (t.title.as_str(), t.due)).collect::<Vec<_>>(), [("Buy it", Some(d("2027-01-04"))), ("With time", Some(d("2027-01-05")))]);
 }
 #[test] fn only_the_right_addresses_are_accepted() {
@@ -127,6 +127,38 @@ BEGIN:VEVENT\r\nDTSTART;TZID=Asia/Manila:20200101T080000\r\nDTEND;TZID=Asia/Mani
 }
 #[test] fn private_labels_and_pill_names() {
     let v = serde_json::json!({"results": [{"id": "1", "content": "x", "labels": ["Health"]}, {"id": "2", "content": "y", "labels": ["school"]}]});
-    assert_eq!(net::parse_todoist(&v).unwrap().iter().map(|t| t.private).collect::<Vec<_>>(), [true, false]);
+    assert_eq!(net::parse_todoist(v["results"].as_array().unwrap(), &[]).0.iter().map(|t| t.private).collect::<Vec<_>>(), [true, false]);
     assert_eq!(crate::agenda::public_title("Dinner, then tea"), "Dinner"); assert_eq!(crate::agenda::public_title("Reading, wind down"), "Reading, wind down");
+}
+
+#[test] fn todoist_projects_name_the_columns() {
+    let j = |s: &str| serde_json::from_str::<Vec<serde_json::Value>>(s).unwrap();
+    let p = j(r#"[{"id":"b","name":"School","child_order":2},{"id":"a","name":"📥 Inbox","child_order":9,"inbox_project":true},{"id":"c","name":"Gaming","child_order":1},{"id":"z","name":"Old","is_archived":true}]"#);
+    let t = j(r#"[{"id":"1","content":"Essay","project_id":"b"},{"id":"2","content":"Outline","project_id":"b","parent_id":"1"},{"id":"3","content":"Doctor","project_id":"a","labels":["health"]},{"id":"4","content":"Forms","project_id":"a","parent_id":"3"},{"id":"5","content":"Lost","project_id":"q"}]"#);
+    let (t, lists) = net::parse_todoist(&t, &p);
+    assert_eq!(lists, ["Inbox", "Gaming", "School"]);
+    assert_eq!(t.iter().map(|t| (t.list.as_str(), t.parent.as_str(), t.private)).collect::<Vec<_>>(), [("School", "", false), ("School", "Essay", false), ("Inbox", "", true), ("Inbox", "Doctor", true), ("Todoist", "", false)]);
+    let mut v = task("From the vault", Some("2026-12-20"), false, false); v.list = "school".into();
+    let mut w = task("Other", None, false, false); w.list = "Career".into();
+    let (g, _) = merge(&[v, w], &t, d("2026-12-25"), false);
+    let show = |by| board(&g, by, &lists).into_iter().map(|c| (c.0, c.1.len())).collect::<Vec<_>>();
+    let w = |v: &[(&str, usize)]| v.iter().map(|x| (x.0.to_string(), x.1)).collect::<Vec<_>>();
+    assert_eq!(show(0), w(&[("Inbox", 0), ("Gaming", 0), ("School", 3), ("Todoist", 1), ("Career", 1)]).tap_sorted(&show(0)));
+    assert_eq!(show(1), w(&[("Late", 1), ("Today", 0), ("Next 7 days", 0), ("Later", 0), ("No date", 4)]));
+    assert_eq!(show(2), w(&[("Essay", 1), ("On their own", 4)]));
+}
+/// Columns that only the tasks name come in the order of the tasks, which isn't fixed here.
+trait Tap { fn tap_sorted(self, like: &Self) -> Self; }
+impl Tap for Vec<(String, usize)> { fn tap_sorted(mut self, like: &Self) -> Self { self.sort_by_key(|x| like.iter().position(|y| y.0 == x.0)); self } }
+#[test] fn a_wrong_todoist_paste_says_what_is_wrong() {
+    let k = "0123456789abcdef0123456789abcdef01234567";
+    for good in [k.to_string(), format!("  {k}\r\n"), format!("\"{k}\""), format!("Bearer {k}"), format!("\u{200b}{k}"), format!("{k}{k}"), "td_live-0123456789abcdef.0123456789abcdef".into()] { let r = net::check_todoist_key(&good); assert!(r.is_ok(), "{good:?} {r:?}"); if good.contains(k) { assert_eq!(r.unwrap(), k); } }
+    for (bad, says) in [("", "empty"), ("https://app.todoist.com/app/settings/integrations/developer", "web address"), ("me@example.com", "one long word"), ("0123456789", "10 characters")] { let e = net::check_todoist_key(bad).unwrap_err(); assert!(e.contains(says), "{e}"); assert!(bad.is_empty() || !e.contains(bad), "the paste itself stays off the screen"); }
+}
+#[test] fn the_calendar_starts_on_sunday() {
+    let t = d("2026-12-25");
+    assert_eq!(weeks(t, false, 3), (d("2026-12-20"), 3)); assert_eq!(weeks_title(d("2026-12-20"), 3, t, false), "Dec 20 to Jan 9, 2027");
+    assert_eq!(weeks(t, true, 3), (d("2026-11-29"), 5)); assert_eq!(weeks_title(d("2026-11-29"), 5, t, true), "December 2026");
+    assert_eq!(weeks(d("2027-01-31"), true, 3), (d("2026-12-27"), 6)); assert_eq!(weeks(d("2026-02-10"), true, 3), (d("2026-02-01"), 4));
+    assert!(found("jap 9", &["Japanese", "9 AM"]) && !found("jap x", &["Japanese"]) && found("", &["a"]));
 }

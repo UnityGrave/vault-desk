@@ -24,15 +24,24 @@ pub struct Config {
     pub widget: bool,
     /// Widget position and size in screen pixels
     pub geo: Option<(i32, i32, u32, u32)>,
+    /// The place that "Put it back" returns to
+    pub home: Option<(i32, i32, u32, u32)>,
     pub calendars: u8,
+    /// Google calendars switched on or off here. The others follow the ticks in Google Calendar.
+    pub cal_on: Vec<String>,
+    pub cal_off: Vec<String>,
     /// Widget sections that are closed: "tasks", or "0" for today, "1" for tomorrow and so on
     pub folded: Vec<String>,
+    /// The wide calendar shows the whole month instead of a few roomy weeks
+    pub month: bool,
+    /// The task board: 0 a column per list, 1 per due date, 2 per task that has parts
+    pub board: i32,
 }
 impl Default for Config {
-    fn default() -> Self { Config { vault: String::new(), theme: 0, hue: 0, scene: 1, days: 2, cutoff: 6, past: false, tasks: true, private: false, opacity: 96, place: 0, locked: true, widget: true, geo: None, calendars: 0, folded: vec![] } }
+    fn default() -> Self { Config { vault: String::new(), theme: 0, hue: 0, scene: 1, days: 2, cutoff: 6, past: false, tasks: true, private: false, opacity: 96, place: 0, locked: true, widget: true, geo: None, home: None, calendars: 0, cal_on: vec![], cal_off: vec![], folded: vec![], month: false, board: 0 } }
 }
 impl Config {
-    fn tidy(mut self) -> Self { self.theme = self.theme.clamp(0, 2); self.hue = self.hue.clamp(0, 3); self.scene = self.scene.clamp(0, 3); self.days = self.days.clamp(1, 7); self.cutoff = self.cutoff.clamp(0, 8); self.opacity = self.opacity.clamp(40, 100); self.place = self.place.clamp(0, 2); self.calendars = self.calendars.min(9); self }
+    fn tidy(mut self) -> Self { self.theme = self.theme.clamp(0, 2); self.hue = self.hue.clamp(0, 3); self.scene = self.scene.clamp(0, 3); self.days = self.days.clamp(1, 7); self.cutoff = self.cutoff.clamp(0, 8); self.opacity = self.opacity.clamp(40, 100); self.place = self.place.clamp(0, 2); self.calendars = self.calendars.min(9); self.board = self.board.clamp(0, 2); self }
     pub fn load() -> Self { fs::read_to_string(dir().join("settings.json")).ok().and_then(|s| serde_json::from_str::<Config>(&s).ok()).unwrap_or_default().tidy() }
     pub fn save(&self) {
         let d = dir(); let _ = fs::create_dir_all(&d);

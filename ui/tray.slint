@@ -1,11 +1,14 @@
 export component Tray inherits SystemTrayIcon {
     icon: @image-url("app-32.png");
     tooltip: "Vault Desk";
-    callback dashboard; callback widget; callback refresh; callback quit;
+    callback dashboard; callback widget; callback refresh; callback quit; callback reset; callback start;
+    in property <bool> starts;
     clicked => { root.dashboard(); }
     Menu {
         MenuItem { title: "Open the dashboard"; activated => { root.dashboard(); } }
         MenuItem { title: "Show or hide the widget"; activated => { root.widget(); } }
+        MenuItem { title: "Put the widget back in its place"; activated => { root.reset(); } }
+        MenuItem { title: root.starts ? "Don't start with Windows" : "Start with Windows"; activated => { root.start(); } }
         MenuItem { title: "Refresh"; activated => { root.refresh(); } }
         MenuSeparator {}
         MenuItem { title: "Quit Vault Desk"; activated => { root.quit(); } }

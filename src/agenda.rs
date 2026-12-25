@@ -35,8 +35,8 @@ pub fn strip_icon(s: &str) -> &str {
 pub fn day_of(t: NaiveDateTime, cutoff: u32) -> NaiveDate { (t - Duration::hours(cutoff as i64)).date() }
 
 /// Items of one such day. An item belongs to the day it starts in.
-pub fn on_day(items: &[Item], day: NaiveDate, cutoff: u32) -> Vec<Item> {
-    let mut v: Vec<Item> = items.iter().filter(|i| if i.all_day { i.start.date() <= day && day < i.end.date() } else { day_of(i.start, cutoff) == day }).cloned().collect();
+pub fn on_day<'a>(items: impl IntoIterator<Item = &'a Item>, day: NaiveDate, cutoff: u32) -> Vec<Item> {
+    let mut v: Vec<Item> = items.into_iter().filter(|i| if i.all_day { i.start.date() <= day && day < i.end.date() } else { day_of(i.start, cutoff) == day }).cloned().collect();
     v.sort_by(|a, b| b.all_day.cmp(&a.all_day).then(a.start.cmp(&b.start)).then(a.end.cmp(&b.end)));
     v.dedup_by(|a, b| a.title == b.title && a.start == b.start);
     v
@@ -146,3 +146,42 @@ pub fn merge(vault: &[Task], todoist: &[Task], today: NaiveDate, show_private: b
 }
 /// A pill named after a meal ("Dinner, then ...") stays off the screen while private things are hidden.
 pub fn public_title(s: &str) -> &str { s.split_once(", then ").map_or(s, |x| x.0) }
+
+// ---------- the wide panel ----------
+/// The task board: 0 a column per list, 1 per due date, 2 per task that has parts.
+/// `lists` are Todoist's projects in their own order; they show even when empty. The vault's areas come after them.
+pub fn board(groups: &[(Group, Vec<Task>)], by: i32, lists: &[String]) -> Vec<(String, Vec<Task>)> {
+    if by == 1 {
+        let g = |names: &[Group]| groups.iter().filter(|g| names.contains(&g.0)).flat_map(|g| g.1.clone()).collect();
+        return vec![("Late".into(), g(&[Group::Late, Group::Old])), ("Today".into(), g(&[Group::Today])), ("Next 7 days".into(), g(&[Group::Week])), ("Later".into(), g(&[Group::Later])), ("No date".into(), g(&[Group::NoDate]))];
+    }
+    let mut out: Vec<(String, Vec<Task>)> = if by == 0 { lists.iter().map(|l| (l.clone(), vec![])).collect() } else { vec![] };
+    let mut rest = vec![];
+    for t in groups.iter().flat_map(|g| &g.1) {
+        let name = if by == 0 { &t.list } else { &t.parent };
+        if name.is_empty() { rest.push(t.clone()); continue; }
+        match out.iter_mut().find(|c| c.0.eq_ignore_ascii_case(name)) { Some(c) => c.1.push(t.clone()), None => out.push((name.clone(), vec![t.clone()])) }
+    }
+    if !rest.is_empty() { out.push(("On their own".into(), rest)); }
+    out
+}
+/// Every typed word has to stand somewhere in the fields.
+pub fn found(q: &str, fields: &[&str]) -> bool {
+    let all = fields.join("\n").to_lowercase();
+    q.to_lowercase().split_whitespace().all(|w| all.contains(w))
+}
+pub fn sunday(d: NaiveDate) -> NaiveDate { use chrono::Datelike; d - Duration::days(d.weekday().num_days_from_sunday() as i64) }
+/// First day and number of weeks that the calendar shows around `at`: the whole month, or `rows` weeks from that one on.
+pub fn weeks(at: NaiveDate, month: bool, rows: i64) -> (NaiveDate, i64) {
+    use chrono::{Datelike, Months};
+    if !month { return (sunday(at), rows); }
+    let first = at.with_day(1).unwrap();
+    let last = first + Months::new(1) - Duration::days(1);
+    let from = sunday(first);
+    (from, (last - from).num_days() / 7 + 1)
+}
+pub fn weeks_title(from: NaiveDate, n: i64, at: NaiveDate, month: bool) -> String {
+    use chrono::Datelike;
+    let to = from + Duration::days(7 * n - 1);
+    if month || (from.month(), from.year()) == (to.month(), to.year()) { at.format("%B %Y").to_string() } else { format!("{} to {}", from.format("%b %-d"), to.format("%b %-d, %Y")) }
+}

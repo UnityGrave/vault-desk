@@ -12,6 +12,25 @@ If an older Vault Desk is running, quit it from its tray icon first. Your settin
 
 If Smart App Control is on in Windows 11, it blocks unsigned apps, and Microsoft gives no way to allow just one. Check it in Windows Security, under App & browser control. Leave it on if it is on: the way around it is a signed copy of the app.
 
+## The widget's buttons
+
+They work like the ones in Agenda Widget.
+
+| Button | Left click | Wheel click | Right click |
+|---|---|---|---|
+| Lock | Lock or unlock | Save this spot | Put the widget back |
+| Calendar | Open the calendar | Hide or show past blocks | Settings |
+| Tasks | Open the task board | Hide or show the tasks | Settings |
+| Moon | Light or dark | | Settings |
+| Refresh | Refresh | | |
+| Dashboard | Open the dashboard | | |
+
+Scrolling on Refresh changes how many days show. The calendar and the task board open beside the widget and fill the rest of the screen's width. Press the button again, or Esc, to close them. Click a day to see all of it. Scroll to go week by week.
+
+Moved the widget? Right click the lock, or choose **Put it back** in Settings or in the tray menu. It returns to its first place, or to the spot you saved.
+
+**Start with Windows** is at the top of Settings and in the tray menu. Put the .exe in its own folder first.
+
 Keys: Ctrl+K searches and Enter opens the first match. Alt+1 to Alt+8 open the shortcuts. Esc goes back to the day. F5 refreshes. Hold Shift and drag the widget's top bar to move it while it's locked.
 
 ## What's in it
@@ -25,15 +44,29 @@ Keys: Ctrl+K searches and Enter opens the first match. Alt+1 to Alt+8 open the s
 
 To remove it: turn off **Start with Windows** and disconnect the accounts in Settings, quit from the tray icon, then delete the .exe and `%APPDATA%\VaultDesk`.
 
-## Connect Google Calendar and Todoist (optional)
+## Connect Google and Todoist (optional)
 
-Do this only inside the app's Settings. The keys go into Windows Credential Manager under your Windows account, and into nothing else.
+Everything here happens in the app's Settings and in your own browser. The app never sees a password. What it stores goes into Windows Credential Manager under your Windows account, and into nothing else. Both sign-ins ask for reading only.
 
-**Google Calendar:** on the web, open Settings, pick the calendar, choose **Integrate calendar**, and copy **Secret address in iCal format**. Paste it in the app. It can only read that one calendar. Anyone who has the address can read it too. **Reset** on the same page cancels it.
+**Todoist:** press **Sign in with Todoist** and agree on Todoist's page. That's all. (An API token still works as a second way.)
 
-**Todoist:** on the web, open Settings, **Integrations**, **Developer**, and choose **Copy API token**. It has full access to the account, so treat it like a password. The app only ever asks for the task list. **Issue a new API token** on the same page replaces the old one.
+**Google, all calendars and Google Tasks:** Google only lets an app sign in when the app is registered, and that registration is yours to make, once. It takes about ten clicks and costs nothing.
 
-The app talks to `calendar.google.com` and `api.todoist.com` only, over HTTPS, and only once they are connected.
+1. Open [Google Cloud](https://console.cloud.google.com/) with the account your calendars are in, and make a project, or pick one you have.
+2. In the search bar, open **Google Calendar API** and press **Enable**. Do the same for **Google Tasks API**.
+3. Open **Google Auth platform**, then **Branding**, and press **Get started**. Give it a name, such as Vault Desk, and your email. Choose **External**. The last step asks you to agree to Google's user data policy.
+4. Under **Audience**, **Test users**, add your own Google address.
+5. Under **Clients**, press **Create client**, choose **Desktop app**, press **Create**, and download the JSON file.
+6. In Vault Desk's Settings, press **Choose client file** and pick that file. Then press **Sign in with Google**. Google warns that it hasn't verified the app, which is right, since it's yours. Go on, and tick both boxes: calendars and tasks.
+7. Delete the JSON file from Downloads. The app has kept what it needs.
+
+Always make a new client for this. Don't reuse one whose secret has been in a note or a chat.
+
+While that Google app is set to **Testing**, Google ends the sign-in after 7 days, and you press **Sign in again**. **Publish app** under Audience stops that, but people report that Google then wants a public home page and a privacy policy page first.
+
+**Google, one calendar, no registration:** in Google Calendar on the web, open Settings, pick the calendar, choose **Integrate calendar**, and copy **Secret address in iCal format**. Paste it in the app, up to nine calendars. It doesn't end after a week. Anyone who has the address can read that calendar. **Reset** on the same page cancels it.
+
+The app talks to Google's calendar, tasks and sign-in addresses and to Todoist's, only over HTTPS, and only once they are connected.
 
 ## What it reads in the vault
 
