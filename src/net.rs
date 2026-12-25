@@ -1,8 +1,9 @@
 //! What this app reads from the internet: Google (calendars and tasks) and Todoist (tasks and project names).
-//! All of it is read with GET, over HTTPS, and only after you have connected them in Settings. Signing in is in `sign.rs`.
-use crate::agenda::{drop_date_prefix, kind_of, strip_icon, Item};
+//! It goes over HTTPS, and only after you have connected them in Settings. Signing in is in `sign.rs`.
+//! Todoist is the only place it also writes to, and only what you tick, add or edit. That part is at the end.
+use crate::agenda::{drop_date_prefix, kind_of, mark_routine, says_routine, strip_icon, Item};
 use crate::ics;
-use crate::vault::{date_of, plain, Task};
+use crate::vault::{date_of, plain, Live, Task};
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime};
 use std::time::Duration as Wait;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
@@ -67,7 +68,8 @@ pub fn calendar(link: &str, today: NaiveDate) -> Result<ics::Calendar, String> {
     let r = agent(true).get(swap(link)).call().map_err(|e| why(e, "Google Calendar"))?;
     if r.status().is_redirection() { return Err("Google Calendar moved that address. Connect it again in Settings.".into()); }
     let body = r.into_body().into_with_config().limit(40_000_000).read_to_string().map_err(|e| why(e, "Google Calendar"))?;
-    ics::parse(&body, today - Duration::days(BEHIND), today + Duration::days(AHEAD))
+    let mut c = ics::parse(&body, today - Duration::days(BEHIND), today + Duration::days(AHEAD))?;
+    mark_routine(&mut c.items); Ok(c)
 }
 
 /// Everything on one of Todoist's lists, page by page.
@@ -86,15 +88,24 @@ fn pages(key: &str, what: &str) -> Result<Vec<serde_json::Value>, String> {
 }
 const ODD: &str = "Todoist sent something this app can't read.";
 
-/// The open tasks, and the names of the projects in Todoist's own order.
-pub fn todoist(key: &str) -> Result<(Vec<Task>, Vec<String>), String> {
+/// The open tasks, and the projects in Todoist's own order: id and name.
+pub fn todoist(key: &str) -> Result<(Vec<Task>, Vec<(String, String)>), String> {
     let tasks = pages(key, "tasks")?;
     // Without the names the tasks still show, under one name.
     let projects = pages(key, "projects").unwrap_or_default();
     Ok(parse_todoist(&tasks, &projects))
 }
 
-pub fn parse_todoist(tasks: &[serde_json::Value], projects: &[serde_json::Value]) -> (Vec<Task>, Vec<String>) {
+/// Ids become part of a web address, so anything that doesn't look like one is dropped.
+fn id(v: &serde_json::Value) -> String { v.as_str().filter(|i| i.len() < 60 && i.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')).unwrap_or("").into() }
+/// A Todoist date: the day, the time when it has one, and whether that time belongs to one time zone.
+fn when(due: &serde_json::Value) -> (Option<NaiveDate>, Option<NaiveTime>, bool) {
+    let Some(s) = due["date"].as_str() else { return (None, None, false) };
+    if s.len() <= 10 { return (date_of(s), None, false); }
+    if let Ok(t) = DateTime::parse_from_rfc3339(s) { let t = t.with_timezone(&Local).naive_local(); return (Some(t.date()), Some(t.time()), true); }
+    (date_of(s), s.get(11..16).and_then(|t| NaiveTime::parse_from_str(t, "%H:%M").ok()), false)
+}
+pub fn parse_todoist(tasks: &[serde_json::Value], projects: &[serde_json::Value]) -> (Vec<Task>, Vec<(String, String)>) {
     let live = |t: &&serde_json::Value| !t["is_deleted"].as_bool().unwrap_or(false) && !t["is_archived"].as_bool().unwrap_or(false);
     let mut p: Vec<_> = projects.iter().filter(live).collect();
     let inbox = |x: &serde_json::Value| x["inbox_project"].as_bool().or(x["is_inbox_project"].as_bool()).unwrap_or(false);
@@ -106,11 +117,16 @@ pub fn parse_todoist(tasks: &[serde_json::Value], projects: &[serde_json::Value]
     let private = |t: &serde_json::Value| t["labels"].as_array().is_some_and(|l| l.iter().filter_map(|x| x.as_str()).any(crate::vault::private_word));
     let out = tasks.iter().filter(live).filter(|t| !t["checked"].as_bool().unwrap_or(false)).map(|t| Task {
         title: title(t),
-        due: t["due"]["date"].as_str().and_then(date_of), private: private(t) || above(t).is_some_and(private), high: t["priority"].as_i64().unwrap_or(1) >= 3,
-        text: plain(t["description"].as_str().unwrap_or("")), note: String::new(), app: "Todoist", todoist: t["id"].as_str().filter(|i| i.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')).map(String::from).or(Some(String::new())), other_due: None,
+        due: when(&t["due"]).0, private: private(t) || above(t).is_some_and(private), high: t["priority"].as_i64().unwrap_or(1) >= 3,
+        text: plain(t["description"].as_str().unwrap_or("")), note: String::new(), app: "Todoist", todoist: Some(id(&t["id"])), other_due: None,
         list: list(&t["project_id"]), parent: above(t).map(title).unwrap_or_default(),
+        live: Some(Live {
+            id: id(&t["id"]), content: t["content"].as_str().unwrap_or("").into(), text: t["description"].as_str().unwrap_or("").into(), rank: t["priority"].as_i64().unwrap_or(1).clamp(1, 4) as u8,
+            project: id(&t["project_id"]), above: id(&t["parent_id"]), repeats: if t["due"]["is_recurring"] == true { t["due"]["string"].as_str().filter(|s| !s.is_empty()).unwrap_or("on a schedule").into() } else { String::new() },
+            time: when(&t["due"]).1, fixed: when(&t["due"]).2,
+        }).filter(|l| !l.id.is_empty()),
     }).collect();
-    (out, p.iter().map(|x| name(x)).collect())
+    (out, p.iter().map(|x| (id(&x["id"]), name(x))).collect())
 }
 
 // ---------- Google, after signing in ----------
@@ -157,7 +173,7 @@ pub fn google(key: &str, today: NaiveDate, on: &[String], off: &[String]) -> Res
         }).collect();
         h.into_iter().map(|h| h.join().unwrap_or(Err("Google couldn't be read.".into()))).collect()
     });
-    for (i, r) in jobs.into_iter().zip(got) { g.cals[i].items = r?; }
+    for (i, r) in jobs.into_iter().zip(got) { g.cals[i].items = r?; mark_routine(&mut g.cals[i].items); }
     // Tasks are extra: without them the calendars still show.
     match read(&a, key, "https://tasks.googleapis.com/tasks/v1/users/@me/lists", &[("maxResults", "100")]) {
         Err(_) => g.note = "Google Tasks can't be read. In Google Cloud, enable the Google Tasks API.".into(),
@@ -181,7 +197,7 @@ pub fn event(e: &serde_json::Value, from: &str) -> Option<Item> {
     let raw = e["summary"].as_str().unwrap_or("").trim();
     let title = match strip_icon(raw) { "" if raw.is_empty() => "No title", "" => raw, t => t };
     let detail = [e["location"].as_str().unwrap_or("").to_string(), untag(e["description"].as_str().unwrap_or(""))].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
-    Some(Item { title: title.into(), start, end, all_day, detail, kind: kind_of(raw, ""), source: from.into() })
+    Some(Item { title: title.into(), start, end, all_day, detail, kind: kind_of(raw, ""), source: from.into(), routine: says_routine(raw) || says_routine(e["description"].as_str().unwrap_or("")) })
 }
 /// Google keeps a description as HTML once it has been edited on the web.
 fn untag(s: &str) -> String {
@@ -196,6 +212,78 @@ pub fn google_tasks(l: &[serde_json::Value], list: &str) -> Vec<Task> {
     l.iter().filter(|t| t["status"] != "completed" && t["deleted"] != true && !t["title"].as_str().unwrap_or("").trim().is_empty()).map(|t| Task {
         title: title(t), due: t["due"].as_str().and_then(date_of), private: crate::vault::private_word(list), high: false, text: plain(t["notes"].as_str().unwrap_or("")), note: String::new(),
         app: "Google Tasks", todoist: Some(String::new()), other_due: None, list: list.into(),
-        parent: t["parent"].as_str().and_then(|p| l.iter().find(|x| x["id"] == *p)).map(title).unwrap_or_default(),
+        parent: t["parent"].as_str().and_then(|p| l.iter().find(|x| x["id"] == *p)).map(title).unwrap_or_default(), live: None,
     }).collect()
+}
+
+// ---------- changing Todoist ----------
+#[derive(Clone, Debug, PartialEq)]
+pub enum Due { None, On(NaiveDate, Option<NaiveTime>, bool), Words(String) }
+/// Only what is set here is sent, so everything else in the task stays as it is.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Change { pub content: Option<String>, pub text: Option<String>, pub rank: Option<u8>, pub due: Option<Due>, pub project: Option<String>, pub parent: Option<String> }
+
+fn send(key: &str, path: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
+    let r = agent(true).post(swap(&format!("{TODOIST}{path}"))).header("Authorization", format!("Bearer {key}")).header("Content-Type", "application/json").send(body.to_string());
+    let r = r.map_err(|e| match e {
+        ureq::Error::StatusCode(400) => "Todoist refused that change.".to_string(),
+        ureq::Error::StatusCode(403) => "Todoist lets this app only read. Press Allow changes in Settings.".into(),
+        ureq::Error::StatusCode(404) => "That task isn't in Todoist any more.".into(),
+        ureq::Error::StatusCode(429) => "Todoist wants a short break. Try again in a minute.".into(),
+        ureq::Error::Timeout(_) => "Todoist didn't answer, so look at the list before you try again.".into(),
+        e => why(e, "Todoist"),
+    })?;
+    let b = r.into_body().into_with_config().limit(2_000_000).read_to_string().unwrap_or_default();
+    Ok(serde_json::from_str(&b).unwrap_or(serde_json::Value::Null))
+}
+pub fn close(key: &str, id: &str) -> Result<(), String> { send(key, &format!("tasks/{id}/close"), serde_json::json!({})).map(|_| ()) }
+pub fn reopen(key: &str, id: &str) -> Result<(), String> { send(key, &format!("tasks/{id}/reopen"), serde_json::json!({})).map(|_| ()) }
+/// Todoist reads the date, the #project and the priority in the words itself. Gives the new task's id, title and project.
+pub fn add(key: &str, words: &str) -> Result<(String, String, String), String> {
+    let v = send(key, "tasks/quick", serde_json::json!({ "text": words, "meta": true, "auto_reminder": true }))?;
+    let i = id(&v["id"]);
+    if i.is_empty() { return Err(ODD.into()); }
+    Ok((i, v["content"].as_str().unwrap_or(words).into(), id(&v["project_id"])))
+}
+/// What goes to Todoist for a change, apart from a move.
+pub fn change_body(c: &Change) -> serde_json::Value {
+    let mut b = serde_json::Map::new();
+    if let Some(x) = &c.content { b.insert("content".into(), x.as_str().into()); }
+    if let Some(x) = &c.text { b.insert("description".into(), x.as_str().into()); }
+    if let Some(x) = c.rank { b.insert("priority".into(), x.into()); }
+    match &c.due {
+        Some(Due::None) => { b.insert("due_string".into(), "no date".into()); }
+        Some(Due::Words(w)) => { b.insert("due_string".into(), w.as_str().into()); b.insert("due_lang".into(), "en".into()); }
+        Some(Due::On(d, None, _)) => { b.insert("due_date".into(), d.to_string().into()); }
+        Some(Due::On(d, Some(t), fixed)) => {
+            let at = d.and_time(*t);
+            let s = if *fixed { at.and_local_timezone(Local).earliest().map(|t| t.with_timezone(&chrono::Utc).format("%Y-%m-%dT%H:%M:%SZ").to_string()) } else { None };
+            b.insert("due_datetime".into(), s.unwrap_or_else(|| at.format("%Y-%m-%dT%H:%M:%S").to_string()).into());
+        }
+        None => {}
+    }
+    b.into()
+}
+/// A title that opens with its date, as in "Jan 4: Buy it", gets the new one. Without a date the opening goes.
+pub fn redate(content: &str, due: Option<NaiveDate>) -> Option<String> {
+    let icon = &content[..content.len() - strip_icon(content).len()];
+    let rest = drop_date_prefix(strip_icon(content));
+    if rest.len() == strip_icon(content).len() || rest.is_empty() { return None; }
+    let new = match due { Some(d) => format!("{icon}{}: {rest}", d.format("%b %-d")), None => format!("{icon}{rest}") };
+    (new != content).then_some(new)
+}
+/// `content` is the title that the task has when nothing in the change replaces it.
+pub fn change(key: &str, id: &str, content: &str, c: &Change) -> Result<(), String> {
+    let b = change_body(c);
+    if b.as_object().is_some_and(|b| !b.is_empty()) {
+        let words = matches!(c.due, Some(Due::Words(_)));
+        const HOW: &str = "Todoist didn't understand that date. Try one like Jan 4, next Friday or tomorrow 5pm.";
+        let v = send(key, &format!("tasks/{id}"), b).map_err(|e| if words && e.starts_with("Todoist refused that") { HOW.into() } else { e })?;
+        let due = when(&v["due"]).0;
+        if words && due.is_none() { return Err(HOW.into()); }
+        if c.due.is_some() { if let Some(t) = redate(c.content.as_deref().unwrap_or(content), due) { send(key, &format!("tasks/{id}"), serde_json::json!({ "content": t }))?; } }
+    }
+    if let Some(p) = &c.parent { send(key, &format!("tasks/{id}/move"), serde_json::json!({ "parent_id": p }))?; }
+    else if let Some(p) = &c.project { send(key, &format!("tasks/{id}/move"), serde_json::json!({ "project_id": p }))?; }
+    Ok(())
 }

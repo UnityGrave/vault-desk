@@ -4,6 +4,8 @@ export struct Row {
     past: bool, current: bool, late: bool, progress: float, detail: string, path: string, link: string,
     // For rows that touch: 1 is the first of its stack, 2 the last, 3 both. `fold` names a heading that can close.
     pos: int, fold: string, folded: bool,
+    // The task in Todoist, which can be ticked off. `done` is the moment after that, before the row goes.
+    id: string, done: bool,
 }
 export struct Seg { x: float, w: float, hue: int, title: string, icon: image, past: bool, current: bool }
 export struct Tick { x: float, text: string }
@@ -14,19 +16,28 @@ export struct Cell { level: int, title: string, path: string, today: bool }
 export struct Block { kind: int, depth: int, text: string, cells: [string] }
 export struct DayTab { name: string, number: string, selected: bool }
 export struct Now { title: string, line: string, left: string, hue: int, icon: image, progress: float, next: string, next-line: string }
-export struct Opts { days: int, cutoff: int, past: bool, tasks: bool, private: bool, opacity: int, place: int, locked: bool, autostart: bool, theme: int, hue: int, scene: int }
+export struct Opts { days: int, cutoff: int, past: bool, tasks: bool, private: bool, opacity: int, place: int, locked: bool, source: int, widget: bool, desk: bool, dash: bool, autostart: bool, theme: int, hue: int, scene: int }
 
 /// The wide panel. `slim` is an all-day event (`task` false) or a task that is due.
 export struct Chip { title: string, time: string, hue: int, slim: bool, task: bool, past: bool, current: bool }
 /// `slim` counts the chips at the front that take one line.
 export struct CalDay { name: string, id: int, today: bool, dim: bool, picked: bool, past: bool, slim: int, chips: [Chip] }
-export struct Job { title: string, when: string, where: string, late: bool, today: bool, text: string, note: string, path: string, link: string }
-export struct Lane { name: string, count: int, jobs: [Job] }
+export struct Job { title: string, when: string, where: string, late: bool, today: bool, text: string, note: string, path: string, link: string, id: string, done: bool }
+/// `add` puts a plus on the column, and `day` is the date that a task made there gets.
+export struct Lane { name: string, count: int, jobs: [Job], add: bool, day: int }
 
 /// A calendar in the Google account
 export struct Source { name: string, on: bool }
 
 export global Data {
+    // Which window this is: 0 the widget, 1 the panel, 2 the dashboard
+    in property <int> here;
+    // The message at the foot of the window, and the button in it
+    in property <string> toast; in property <string> toast-act; in property <bool> toast-bad;
+    // The form for a task: 0 closed, 1 edit, 2 new. `form-pick` is 1 today, 2 tomorrow, 3 next week, 4 no date.
+    in property <int> form; in property <string> form-line; in property <string> form-error; in property <bool> form-busy; in property <bool> form-repeats; in property <bool> form-part; in property <[string]> form-projects;
+    in-out property <string> form-title; in-out property <string> form-text; in-out property <string> form-date; in-out property <int> form-pick; in-out property <int> form-rank; in-out property <int> form-project;
+    in property <int> cal-show; in property <bool> todoist-writes;
     // 0 no client file yet, 1 ready to sign in, 2 connected
     in property <int> google-state; in property <string> google-line; in property <string> google-error; in property <[Source]> google-cals;
     in property <int> signing; // the sign-in that waits for the browser: 1 Google, 2 Todoist
@@ -34,7 +45,7 @@ export global Data {
     // 0 closed, 1 calendar, 2 tasks
     in property <int> panel;
     in property <[CalDay]> cal; in property <int> cal-weeks: 3; in property <string> cal-title; in property <bool> cal-month; in property <string> cal-hits; in property <string> cal-line;
-    in property <[Row]> cal-day; in property <string> cal-day-title;
+    in property <[Row]> cal-day; in property <string> cal-day-title; in property <int> cal-day-id;
     in property <[Lane]> lanes; in property <int> board; in property <bool> board-parts; in property <string> board-line;
     in-out property <string> panel-query;
     in property <string> date;
@@ -78,6 +89,13 @@ export global Data {
     in property <string> version;
 }
 export global Act {
+    callback tick(int, string);
+    callback edit(int, string);
+    callback new-task(int, string, int, string);
+    callback save-form();
+    callback close-form();
+    callback toast-act();
+    callback hush();
     callback google-file();
     callback sign-in(int);
     callback sign-cancel();
@@ -115,8 +133,10 @@ export global Act {
     callback remove-calendar(int);
     callback set-todoist(string);
     callback drop-todoist();
-    callback drag(bool);
-    callback resize(bool);
+    // The number says which window, as in Data.here
+    callback drag(int, bool);
+    callback resize(int);
+    callback toggle-dash();
     callback hide-widget();
     callback quit();
 }

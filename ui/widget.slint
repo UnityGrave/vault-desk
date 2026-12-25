@@ -1,6 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Label, Press, IconButton, Card, Badge, Tag, Art } from "theme.slint";
 import { Data, Act, Row } from "types.slint";
+import { TickBox, Link, Overlay } from "edit.slint";
 
 component Bar inherits VerticalLayout {
     in property <float> v;
@@ -51,6 +52,7 @@ export component AgendaRow inherits Rectangle {
             height: 46px; padding-left: 18px; padding-right: 14px; spacing: 10px;
             Label { text: r.title; font-weight: 800; font-size: 17px; }
             Label { text: r.right; font-size: 14px; color: Theme.soft; horizontal-stretch: 1; overflow: elide; }
+            if r.fold == "tasks" && Data.todoist-on: VerticalLayout { alignment: center; IconButton { name: "Add a task"; icon: Art.plus; clicked => { Act.new-task(Data.here, "", -9999, ""); } } }
             VerticalLayout { alignment: center; Image { source: r.folded ? Art.chevron : Art.down; width: 18px; height: 18px; colorize: Theme.soft; } }
         }
         if r.kind == 1: Rectangle {
@@ -84,19 +86,23 @@ export component AgendaRow inherits Rectangle {
             }
         }
         if r.kind == 4: HorizontalLayout {
-            padding: root.compact ? 9px : 11px; padding-left: 16px; padding-right: 12px; spacing: 13px;
-            // A plain dot and not a ring, because the app can't tick a task.
-            VerticalLayout { alignment: start; padding-top: 8px; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: r.late ? Theme.late : Theme.accent; } }
+            padding: root.compact ? 9px : 11px; padding-left: r.id == "" ? 16px : 10px; padding-right: 12px; spacing: r.id == "" ? 13px : 8px;
+            // A circle to tick for a task in Todoist, and a plain dot for one that the app can only read.
+            if r.id != "": VerticalLayout { alignment: start; padding-top: -1px; TickBox { task: r.id; late: r.late; done: r.done; } }
+            if r.id == "": VerticalLayout { alignment: start; padding-top: 8px; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: r.late ? Theme.late : Theme.accent; } }
             VerticalLayout { horizontal-stretch: 1; spacing: 1px; alignment: center;
-                Label { text: r.title; wrap: word-wrap; font-size: root.compact ? 15px : 15.5px; font-weight: 500; }
+                Label { text: r.title; wrap: word-wrap; font-size: root.compact ? 15px : 15.5px; font-weight: 500; color: r.done ? Theme.soft : Theme.ink; }
                 if r.sub != "" && !root.compact && (!r.late || root.open): Label { text: (r.late ? "Was due " : "") + r.sub; font-size: 13.5px; color: Theme.soft; overflow: elide; }
                 if root.compact && (r.sub != "" || r.right != ""): Label { text: r.right == "" ? r.sub : r.sub + ", " + (r.current ? "today" : r.right); font-size: 13.5px; font-weight: r.late || r.current ? 500 : 400; color: r.late ? Theme.late : r.current ? Theme.accent : Theme.soft; overflow: elide; }
                 if root.open: VerticalLayout { padding-top: 6px; spacing: 4px;
                     Label { text: r.detail == "" ? "No details." : r.detail; wrap: word-wrap; font-size: 14px; color: Theme.soft; }
                     HorizontalLayout { spacing: 16px; alignment: start;
-                        if r.path != "": Press { name: "Open the note"; height: 28px; Label { text: "Open the note"; font-size: 14px; color: Theme.accent; font-weight: 700; } clicked => { Act.open-note(r.path); } }
-                        if r.link != "": Press { name: "Open in Todoist"; height: 28px; Label { text: "Open in Todoist"; font-size: 14px; color: Theme.accent; font-weight: 700; } clicked => { Act.open-link(r.link); } }
+                        if r.id != "": Link { text: "Edit"; clicked => { Act.edit(Data.here, r.id); } }
+                        if r.id != "": Link { text: "Add subtask"; clicked => { Act.new-task(Data.here, "", -9999, r.id); } }
+                        if r.link != "": Link { text: "Open in Todoist"; clicked => { Act.open-link(r.link); } }
+                        if r.path != "" && r.id == "": Link { text: "Open the note"; clicked => { Act.open-note(r.path); } }
                     }
+                    if r.path != "" && r.id != "": HorizontalLayout { alignment: start; Link { text: "Open the note"; clicked => { Act.open-note(r.path); } } }
                 }
             }
             if r.right != "" && !root.compact: VerticalLayout { alignment: start; Tag { text: r.right; late: r.late; hot: r.current; } }
@@ -105,7 +111,7 @@ export component AgendaRow inherits Rectangle {
             name: r.title; border-radius: 14px; active: r.link != "";
             height: more.preferred-height + 18px;
             more := Label { x: root.stacked ? 16px : 8px; width: parent.width - self.x - 12px; text: r.title; wrap: word-wrap; font-size: 14px; font-weight: r.link == "" ? 400 : 700; color: r.link == "" ? Theme.soft : Theme.accent; }
-            clicked => { if (r.link == "dashboard") { Act.dashboard(); } else if (r.link == "old-open") { Act.fold(r.link); } else if (r.link == "past") { Act.set-opt("past", Data.opts.past ? 0 : 1); } }
+            clicked => { if (r.link == "dashboard") { Act.dashboard(); } else if (r.link == "ticked") { Act.set-opt("ticked", 0); } else if (r.link == "old-open") { Act.fold(r.link); } else if (r.link == "past") { Act.set-opt("past", Data.opts.past ? 0 : 1); } }
         }
         if r.kind == 6: HorizontalLayout { height: 28px; padding-left: root.stacked ? 16px : 19px; Label { text: r.title; font-size: 13.5px; color: Theme.soft; } }
     }
@@ -148,7 +154,7 @@ export component Widget inherits Window {
     in property <image> i-lock; in property <image> i-unlock; in property <image> i-cal;
     in property <image> i-tasks; in property <image> i-theme; in property <image> i-refresh; in property <image> i-dash;
     property <string> tip: b1.hover ? (Data.opts.locked ? "Unlock to move" : "Lock in place") : b2.hover ? (Data.panel == 1 ? "Close calendar" : "Calendar")
-        : b3.hover ? (Data.panel == 2 ? "Close task board" : "Task board") : b4.hover ? "Light or dark" : b5.hover || wheel.has-hover ? "Refresh. Scroll: " + Data.opts.days + (Data.opts.days == 1 ? " day" : " days") : b6.hover ? "Dashboard" : "";
+        : b3.hover ? (Data.panel == 2 ? "Close task board" : "Task board") : b4.hover ? "Light or dark" : b5.hover || wheel.has-hover ? "Refresh. Scroll: " + Data.opts.days + (Data.opts.days == 1 ? " day" : " days") : b6.hover ? (Data.opts.dash && Data.opts.desk ? "Close dashboard" : "Dashboard") : "";
 
     if root.scenic: Image { source: Art.scene; width: max(800px, root.width); height: 520px; image-fit: cover; x: (root.width - self.width) / 2; y: root.height - self.height; }
     VerticalLayout {
@@ -158,8 +164,8 @@ export component Widget inherits Window {
             height: 50px;
             bar := TouchArea {
                 mouse-cursor: Data.opts.locked ? default : move;
-                pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { Act.drag(e.modifiers.shift); } }
-                double-clicked => { Act.dashboard(); }
+                pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { Act.drag(0, e.modifiers.shift); } }
+                double-clicked => { Act.toggle-dash(); }
             }
             HorizontalLayout {
                 y: 11px; height: 31px; padding-left: 18px; padding-right: 10px; spacing: 0px;
@@ -171,7 +177,7 @@ export component Widget inherits Window {
                 b4 := IconButton { visible: root.width > 330px; width: self.visible ? 31px : 0px; name: "Light or dark"; size: 31px; icon: root.i-theme; clicked => { Act.set-opt("theme", Theme.dark ? 1 : 2); } other(n) => { if (n == 2) { Act.open-settings(); } } }
                 b5 := IconButton { name: "Refresh"; size: 31px; icon: root.i-refresh; clicked => { Act.refresh(); }
                     wheel := TouchArea { clicked => { Act.refresh(); } mouse-cursor: pointer; scroll-event(e) => { Act.set-opt("days", Data.opts.days + (e.delta-y > 0 ? 1 : -1)); accept } } }
-                b6 := IconButton { name: "Open the dashboard"; size: 31px; icon: root.i-dash; clicked => { Act.dashboard(); } }
+                b6 := IconButton { name: "Dashboard"; size: 31px; icon: root.i-dash; selected: Data.opts.dash; clicked => { Act.toggle-dash(); } }
             }
         }
         view := ScrollView {
@@ -186,10 +192,11 @@ export component Widget inherits Window {
             }
         }
     }
+    Overlay { width: root.width; height: root.height; }
     if !Data.opts.locked: Rectangle { border-width: 2px; border-color: Theme.accent; }
     if !Data.opts.locked: Rectangle {
         x: parent.width - 22px; y: parent.height - 22px; width: 22px; height: 22px;
         Rectangle { x: 6px; y: 6px; width: 10px; height: 10px; border-radius: 3px; background: Theme.accent; }
-        TouchArea { mouse-cursor: nwse-resize; pointer-event(e) => { if (e.kind == PointerEventKind.down) { Act.resize(true); } } }
+        TouchArea { mouse-cursor: nwse-resize; pointer-event(e) => { if (e.kind == PointerEventKind.down) { Act.resize(0); } } }
     }
 }

@@ -36,12 +36,23 @@ pub struct Config {
     pub month: bool,
     /// The task board: 0 a column per list, 1 per due date, 2 per task that has parts
     pub board: i32,
+    /// What the wide calendar shows: 0 everything, 1 without the routine blocks, 2 only events, 3 only tasks
+    pub show: i32,
+    /// 0 every task, 1 only the ones from Todoist
+    pub source: i32,
+    /// Vault tasks that were ticked off in Todoist from here, while their note still says open
+    pub ticked: Vec<String>,
+    /// The dashboard sits on the desktop like the widget, instead of being a window of its own
+    pub desk: bool,
+    pub dash_open: bool,
+    /// Where the dashboard was put. Without it, it fills the space beside the widget.
+    pub dash_geo: Option<(i32, i32, u32, u32)>,
 }
 impl Default for Config {
-    fn default() -> Self { Config { vault: String::new(), theme: 0, hue: 0, scene: 1, days: 2, cutoff: 6, past: false, tasks: true, private: false, opacity: 96, place: 0, locked: true, widget: true, geo: None, home: None, calendars: 0, cal_on: vec![], cal_off: vec![], folded: vec![], month: false, board: 0 } }
+    fn default() -> Self { Config { vault: String::new(), theme: 0, hue: 0, scene: 1, days: 2, cutoff: 6, past: false, tasks: true, private: false, opacity: 96, place: 0, locked: true, widget: true, geo: None, home: None, calendars: 0, cal_on: vec![], cal_off: vec![], folded: vec![], month: false, board: 0, show: 0, source: 0, ticked: vec![], desk: true, dash_open: false, dash_geo: None } }
 }
 impl Config {
-    fn tidy(mut self) -> Self { self.theme = self.theme.clamp(0, 2); self.hue = self.hue.clamp(0, 3); self.scene = self.scene.clamp(0, 3); self.days = self.days.clamp(1, 7); self.cutoff = self.cutoff.clamp(0, 8); self.opacity = self.opacity.clamp(40, 100); self.place = self.place.clamp(0, 2); self.calendars = self.calendars.min(9); self.board = self.board.clamp(0, 2); self }
+    fn tidy(mut self) -> Self { self.theme = self.theme.clamp(0, 2); self.hue = self.hue.clamp(0, 3); self.scene = self.scene.clamp(0, 3); self.days = self.days.clamp(1, 7); self.cutoff = self.cutoff.clamp(0, 8); self.opacity = self.opacity.clamp(40, 100); self.place = self.place.clamp(0, 2); self.calendars = self.calendars.min(9); self.board = self.board.clamp(0, 2); self.show = self.show.clamp(0, 3); self.source = self.source.clamp(0, 1); self }
     pub fn load() -> Self { fs::read_to_string(dir().join("settings.json")).ok().and_then(|s| serde_json::from_str::<Config>(&s).ok()).unwrap_or_default().tidy() }
     pub fn save(&self) {
         let d = dir(); let _ = fs::create_dir_all(&d);

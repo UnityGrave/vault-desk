@@ -61,7 +61,21 @@ fn many(m: &HashMap<String, Val>, k: &str) -> Vec<String> {
 }
 pub fn date_of(s: &str) -> Option<NaiveDate> { NaiveDate::parse_from_str(s.get(..10)?, "%Y-%m-%d").ok() }
 
-#[derive(Clone, Debug, PartialEq)]
+/// What the app needs to change a task in Todoist: the words exactly as Todoist has them, and the ids.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Live {
+    pub id: String, pub content: String, pub text: String,
+    /// 1 to 4, where 4 is the most urgent. Todoist shows that one as priority 1.
+    pub rank: u8,
+    pub project: String, pub above: String,
+    /// How it repeats, such as "every day", or empty.
+    pub repeats: String,
+    pub time: Option<chrono::NaiveTime>,
+    /// The time belongs to one time zone, instead of moving along with the clock.
+    pub fixed: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Task {
     pub title: String,
     pub due: Option<NaiveDate>,
@@ -79,6 +93,8 @@ pub struct Task {
     pub list: String,
     /// The task this one is a part of.
     pub parent: String,
+    /// Only for tasks in Todoist, which are the ones that this app can change.
+    pub live: Option<Live>,
 }
 
 /// OneDrive can keep a file online only. Reading one would download it, so those are left alone.
@@ -117,7 +133,7 @@ pub fn parse_task(name: &str, src: &str) -> Option<Task> {
         todoist: None,
         other_due: None,
         list: ctx.first().map_or("Vault".into(), |c| capital(c)),
-        parent: String::new(),
+        parent: String::new(), live: None,
     })
 }
 
@@ -216,10 +232,10 @@ impl Routine {
             // "Story" and "Genshin" sit in two fields in the file; the title alone says too little.
             let sub = if title == "Story" && !sub.is_empty() { title = format!("{sub} story"); String::new() }
                 else if let Some(then) = sub.strip_prefix("Then ") { title = format!("{title}, then {then}"); String::new() } else { sub.clone() };
-            Item { kind: kind_of(&title, label), title, start: at(*s), end: at(*e), all_day: false, detail: sub, source: "Weekly routine".into() }
+            Item { kind: kind_of(&title, label), title, start: at(*s), end: at(*e), all_day: false, detail: sub, source: "Weekly routine".into(), routine: true }
         }).collect();
         if let Some(n) = self.days.get(&name(day + Duration::days(1))) {
-            out.push(Item { title: "Sleep".into(), start: at(d.bed), end: at(1440 + n.wake), all_day: false, detail: String::new(), kind: Kind::Sleep, source: "Weekly routine".into() });
+            out.push(Item { title: "Sleep".into(), start: at(d.bed), end: at(1440 + n.wake), all_day: false, detail: String::new(), kind: Kind::Sleep, source: "Weekly routine".into(), routine: true });
         }
         out
     }

@@ -95,7 +95,7 @@ pub fn parse(src: &str, from: NaiveDate, to: NaiveDate) -> Result<Calendar, Stri
             let title = strip_icon(&e.title);
             out.items.push(Item {
                 kind: kind_of(&e.title, ""), title: if title.is_empty() { if e.title.trim().is_empty() { "Untitled".into() } else { e.title.clone() } } else { title.to_string() },
-                start, end, all_day, detail: [&e.place, &e.detail].into_iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join("\n"), source: out.name.clone(),
+                start, end, all_day, detail: [&e.place, &e.detail].into_iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join("\n"), source: out.name.clone(), routine: crate::agenda::says_routine(&e.title) || crate::agenda::says_routine(&e.detail),
             });
         }
     }

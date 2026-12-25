@@ -1,15 +1,19 @@
 export component Tray inherits SystemTrayIcon {
     icon: @image-url("app-32.png");
     tooltip: "Vault Desk";
-    callback dashboard; callback widget; callback refresh; callback quit; callback reset; callback start;
-    in property <bool> starts;
+    callback dashboard; callback widget; callback lock; callback refresh; callback quit; callback reset; callback start; callback source;
+    // Whether each of these is switched on, which puts a check mark before it. Both ways, because the menu flips the mark itself.
+    in-out property <bool> shown; in-out property <bool> locked; in-out property <bool> starts; in-out property <bool> only-todoist; in property <bool> todoist;
     clicked => { root.dashboard(); }
     Menu {
         MenuItem { title: "Open the dashboard"; activated => { root.dashboard(); } }
-        MenuItem { title: "Show or hide the widget"; activated => { root.widget(); } }
-        MenuItem { title: "Put the widget back in its place"; activated => { root.reset(); } }
-        MenuItem { title: root.starts ? "Don't start with Windows" : "Start with Windows"; activated => { root.start(); } }
         MenuItem { title: "Refresh"; activated => { root.refresh(); } }
+        MenuSeparator {}
+        MenuItem { title: "Show the widget"; checkable: true; checked <=> root.shown; activated => { root.widget(); } }
+        MenuItem { title: "Lock the widget"; checkable: true; checked <=> root.locked; activated => { root.lock(); } }
+        MenuItem { title: "Todoist tasks only"; checkable: true; checked <=> root.only-todoist; enabled: root.todoist; activated => { root.source(); } }
+        MenuItem { title: "Start with Windows"; checkable: true; checked <=> root.starts; activated => { root.start(); } }
+        MenuItem { title: "Put the widget back in its place"; activated => { root.reset(); } }
         MenuSeparator {}
         MenuItem { title: "Quit Vault Desk"; activated => { root.quit(); } }
     }

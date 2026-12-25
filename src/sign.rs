@@ -1,6 +1,6 @@
 //! Signing in with Google and Todoist in your own browser. The app never sees a password: each service asks for it on its
 //! own page, then sends a one-time code to an address on this PC. What comes back stays in Windows Credential Manager.
-//! Both sign-ins ask for reading only.
+//! Google is asked for reading only. Todoist is asked for reading and changing, and not for deleting.
 use crate::net::{agent, swap, why};
 use crate::secret::{self, Slot};
 use ring::{digest, rand::{SecureRandom, SystemRandom}};
@@ -17,6 +17,7 @@ const G_CAL: &str = "https://www.googleapis.com/auth/calendar.readonly";
 const G_TASKS: &str = "https://www.googleapis.com/auth/tasks.readonly";
 const T_REGISTER: &str = "https://api.todoist.com/oauth/register";
 const T_AUTH: &str = "https://app.todoist.com/oauth/authorize";
+const T_SCOPE: &str = "data:read_write";
 const T_TOKEN: &str = "https://api.todoist.com/oauth/access_token";
 
 /// Which sign-in is the latest. An older one that still waits stops by itself.
@@ -136,12 +137,12 @@ pub fn google_out() {
 
 // ---------- Todoist ----------
 static T_LOCK: Mutex<()> = Mutex::new(());
-fn keep_todoist(id: &str, sec: &str, old: &str, v: &Value) -> Result<String, String> {
+fn keep_todoist(id: &str, sec: &str, old: &str, scope: &str, v: &Value) -> Result<String, String> {
     let t = text(v, "access_token").to_string();
     // Every refresh gives a new refresh key and spends the old one, so the new one is stored before anything else happens.
     let refresh = Some(text(v, "refresh_token")).filter(|r| !r.is_empty()).unwrap_or(old);
     let until = secs() + v["expires_in"].as_u64().unwrap_or(3600);
-    if !secret::set(Slot::TodoistSign, &json!({ "id": id, "secret": sec, "refresh": refresh, "access": t, "until": until }).to_string()) { return Err("Windows wouldn't store that sign-in.".into()); }
+    if !secret::set(Slot::TodoistSign, &json!({ "id": id, "secret": sec, "refresh": refresh, "access": t, "until": until, "scope": scope }).to_string()) { return Err("Windows wouldn't store that sign-in.".into()); }
     Ok(t)
 }
 /// Todoist lets an app register itself, so there is nothing to set up first.
@@ -150,15 +151,15 @@ pub fn todoist() -> Result<(), String> {
     let (l, p) = port()?;
     let (back, state) = (format!("http://localhost:{p}/callback"), random()?);
     let r = agent(false).post(swap(T_REGISTER)).header("Content-Type", "application/json")
-        .send(json!({ "client_name": "Vault Desk", "redirect_uris": [back], "scope": "data:read", "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"], "token_endpoint_auth_method": "client_secret_post" }).to_string()).map_err(|e| why(e, "Todoist"))?;
+        .send(json!({ "client_name": "Vault Desk", "redirect_uris": [back], "scope": T_SCOPE, "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"], "token_endpoint_auth_method": "client_secret_post" }).to_string()).map_err(|e| why(e, "Todoist"))?;
     let v: Value = r.into_body().into_with_config().limit(200_000).read_to_string().ok().and_then(|b| serde_json::from_str(&b).ok()).unwrap_or(Value::Null);
     let (id, sec) = (text(&v, "client_id").to_string(), text(&v, "client_secret").to_string());
     if id.is_empty() { return Err("Todoist didn't let the app register. Try again in a few minutes, or use an API token.".into()); }
-    browse(swap(&format!("{T_AUTH}?{}", query(&[("client_id", &id), ("scope", "data:read"), ("state", &state), ("redirect_uri", &back), ("response_type", "code")]))));
+    browse(swap(&format!("{T_AUTH}?{}", query(&[("client_id", &id), ("scope", T_SCOPE), ("state", &state), ("redirect_uri", &back), ("response_type", "code")]))));
     let code = wait(&l, &state, turn)?;
     let (_, v) = post(T_TOKEN, "Todoist", &[("client_id", &id), ("client_secret", &sec), ("code", &code), ("grant_type", "authorization_code"), ("redirect_uri", &back)])?;
     if text(&v, "access_token").is_empty() { return Err("Todoist didn't finish the sign-in. Press the button to start again.".into()); }
-    keep_todoist(&id, &sec, "", &v).map(|_| ())
+    keep_todoist(&id, &sec, "", T_SCOPE, &v).map(|_| ())
 }
 /// The sign-in's key, or the API token when that was pasted instead.
 pub fn todoist_access() -> Result<String, String> {
@@ -167,8 +168,10 @@ pub fn todoist_access() -> Result<String, String> {
     if me["until"].as_u64().unwrap_or(0) > secs() + 120 { return Ok(text(&me, "access").into()); }
     let (_, v) = post(T_TOKEN, "Todoist", &[("client_id", text(&me, "id")), ("client_secret", text(&me, "secret")), ("grant_type", "refresh_token"), ("refresh_token", text(&me, "refresh"))])?;
     if text(&v, "access_token").is_empty() { return Err(match text(&v, "error") { "invalid_grant" | "invalid_client" => "Todoist's sign-in has ended. Sign in again in Settings.".into(), _ => "Todoist can't be reached right now.".into() }); }
-    keep_todoist(text(&me, "id"), text(&me, "secret"), text(&me, "refresh"), &v)
+    keep_todoist(text(&me, "id"), text(&me, "secret"), text(&me, "refresh"), text(&me, "scope"), &v)
 }
+/// A sign-in from before version 0.5 was for reading only. An API token can always do both.
+pub fn todoist_writes() -> bool { match stored(Slot::TodoistSign) { Some(me) => text(&me, "scope") == T_SCOPE, None => secret::get(Slot::Todoist).is_some() } }
 pub fn todoist_out() { secret::delete(Slot::TodoistSign); secret::delete(Slot::Todoist); }
 
 #[cfg(test)]

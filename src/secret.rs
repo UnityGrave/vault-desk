@@ -38,7 +38,11 @@ mod os {
     static M: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
     pub fn get(n: &str) -> Option<String> { M.lock().unwrap().as_ref().and_then(|m| m.get(n).cloned()).or_else(|| stand_in(n)) }
     /// With a stand-in server there is something to connect to from the start.
-    fn stand_in(n: &str) -> Option<String> { (cfg!(feature = "testkit") && std::env::var_os("VAULTDESK_NET").is_some() && !n.contains("sign-in") && !n.contains("client")).then(|| if n.contains("todoist") { "0123456789abcdef0123456789abcdef01234567".into() } else { "https://calendar.google.com/calendar/ical/test/private-0000/basic.ics".into() }) }
+    fn stand_in(n: &str) -> Option<String> {
+        // A sign-in made with version 0.4, which could only read.
+        if cfg!(feature = "testkit") && n.contains("todoist-sign-in") && std::env::var_os("VAULTDESK_OLD").is_some() { return Some(r#"{"id":"tdd_1","secret":"sss","refresh":"tr0","access":"ta0","until":4102444800,"scope":"data:read"}"#.into()); }
+        (cfg!(feature = "testkit") && std::env::var_os("VAULTDESK_NET").is_some() && !n.contains("sign-in") && !n.contains("client")).then(|| if n.contains("todoist") { "0123456789abcdef0123456789abcdef01234567".into() } else { "https://calendar.google.com/calendar/ical/test/private-0000/basic.ics".into() })
+    }
     pub fn set(n: &str, v: &str) -> bool { M.lock().unwrap().get_or_insert_with(HashMap::new).insert(n.into(), v.into()); true }
     pub fn del(n: &str) { if let Some(m) = M.lock().unwrap().as_mut() { m.remove(n); } }
 }

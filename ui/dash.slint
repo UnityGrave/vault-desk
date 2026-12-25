@@ -2,6 +2,7 @@ import { ScrollView, LineEdit, Slider, Switch, ComboBox } from "std-widgets.slin
 import { Theme, Label, Press, IconButton, TextButton, Card, Badge, Tag, Art } from "theme.slint";
 import { Data, Act, Row, Seg, NoteRow, Cell, Block, Topic, Pill } from "types.slint";
 import { AgendaRow, NowCard } from "widget.slint";
+import { Overlay } from "edit.slint";
 
 component Heading inherits Label { font-size: 18px; font-weight: 800; }
 
@@ -127,6 +128,7 @@ component Tasks inherits Card {
                     Label { text: p.count; font-size: 14px; font-weight: 800; color: p.selected ? Theme.on-accent : p.late ? Theme.late : Theme.accent; }
                 }
             }
+            if Data.todoist-on: VerticalLayout { alignment: center; IconButton { name: "Add a task"; icon: Art.plus; size: 34px; clicked => { Act.new-task(Data.here, "", -9999, ""); } } }
         }
         Column { vertical-stretch: 1; for it in Data.task-rows: AgendaRow { r: it; stacked: true; } }
     }
@@ -299,14 +301,17 @@ component SettingsPage inherits HorizontalLayout {
         Setting { title: "Color"; HorizontalLayout { spacing: 8px; for c[i] in Theme.swatches: Press { name: ["Purple", "Teal", "Red", "Amber"][i]; width: 36px; height: 36px; border-radius: 18px; border-width: Data.opts.hue == i ? 3px : 0px; border-color: Theme.ink; background: c; clicked => { Act.set-opt("hue", i); } } } }
         Setting { title: "Light or dark"; Choice { names: ["Same as Windows", "Light", "Dark"]; value: Data.opts.theme; chosen(i) => { Act.set-opt("theme", i); } } }
         Setting { title: "Background"; Choice { names: ["Plain", "Night train", "Lake", "City"]; value: Data.opts.scene; chosen(i) => { Act.set-opt("scene", i); } } }
+        Setting { title: "Dashboard"; note: "On the desktop it stays where you put it, behind your other windows, and opens beside the widget."; Choice { names: ["On the desktop", "Normal window"]; value: Data.opts.desk ? 0 : 1; chosen(i) => { Act.set-opt("desk", 1 - i); } } }
         VerticalLayout { padding-top: 16px; Heading { text: "Widget"; } }
-        Setting { title: "Show the widget"; note: "The small agenda that sits on your desktop."; TextButton { text: "Show or hide"; clicked => { Act.hide-widget(); } } }
+        Setting { title: "Show the widget"; note: "The small agenda that sits on your desktop."; Onoff { now: Data.opts.widget; set(v) => { Act.hide-widget(); } } }
+        Setting { title: "Lock in place"; note: "Keeps it and the dashboard from being moved by accident. Shift and drag still moves them."; Onoff { now: Data.opts.locked; set(v) => { Act.set-opt("locked", v); } } }
         Setting { title: "Where it sits"; note: "On the desktop keeps it behind your other windows."; Choice { names: ["On the desktop", "Normal", "Always on top"]; value: Data.opts.place; chosen(i) => { Act.set-opt("place", i); } } }
         Setting { title: "Its place"; note: "Put it back returns a moved widget to where it was, or to the spot you saved."; HorizontalLayout { spacing: 8px; TextButton { text: "Save this spot"; clicked => { Act.keep-place(); } } TextButton { text: "Put it back"; clicked => { Act.reset-place(); } } } }
         Setting { title: "Days to show"; Step { text: Data.opts.days; go(n) => { Act.set-opt("days", Data.opts.days + n); } } }
         Setting { title: "The day ends at"; note: "Until then the app still counts it as the same day."; Step { text: Data.opts.cutoff == 0 ? "Midnight" : Data.opts.cutoff + " AM"; go(n) => { Act.set-opt("cutoff", Data.opts.cutoff + n); } } }
         Setting { title: "Opacity"; Step { text: Data.opts.opacity + "%"; go(n) => { Act.set-opt("opacity", Data.opts.opacity + n * 5); } } }
         Setting { title: "Show past blocks"; Onoff { now: Data.opts.past; set(v) => { Act.set-opt("past", v); } } }
+        if Data.todoist-on: Setting { title: "Which tasks to show"; note: "Todoist only leaves out the tasks in your vault and in Google Tasks, in every window."; Choice { names: ["All tasks", "Todoist only"]; value: Data.opts.source; chosen(i) => { Act.set-opt("source", i); } } }
         Setting { title: "Show health and money tasks"; note: "Off by default, in case someone can see your screen. Search also skips personal, health, finance, people and visa notes while this is off."; Onoff { now: Data.opts.private; set(v) => { Act.set-opt("private", v); } } }
     } } }
     Card { horizontal-stretch: 1; preferred-width: 100px; VerticalLayout { padding: 22px; padding-right: 10px; padding-bottom: 0px; Column {
@@ -349,10 +354,10 @@ component SettingsPage inherits HorizontalLayout {
             }
             if !Data.todoist-on: Label { text: "Or paste an API token from Todoist's Settings, Integrations, Developer. A token can do anything in your Todoist, so paste it only here."; font-size: 14px; color: Theme.soft; wrap: word-wrap; }
             if !Data.todoist-on: HorizontalLayout { spacing: 8px; tk := LineEdit { placeholder-text: "Paste your API token"; input-type: password; font-size: 14px; height: 34px; } TextButton { text: "Use this token"; clicked => { Act.set-todoist(tk.text); tk.text = ""; } } }
-            if Data.todoist-on: HorizontalLayout { alignment: start; spacing: 8px; if Data.todoist-error != "" && Data.signing != 2: TextButton { text: "Sign in again"; strong: true; clicked => { Act.sign-in(2); } } TextButton { text: "Disconnect"; clicked => { Act.drop-todoist(); } } }
+            if Data.todoist-on: HorizontalLayout { alignment: start; spacing: 8px; if !Data.todoist-writes && Data.todoist-error == "" && Data.signing != 2: TextButton { text: "Allow changes"; strong: true; clicked => { Act.sign-in(2); } } if Data.todoist-error != "" && Data.signing != 2: TextButton { text: "Sign in again"; strong: true; clicked => { Act.sign-in(2); } } TextButton { text: "Disconnect"; clicked => { Act.drop-todoist(); } } }
             if Data.todoist-error != "": Label { text: Data.todoist-error; font-size: 14px; color: Theme.late; wrap: word-wrap; }
         }
-        Label { text: "Keys are kept in Windows Credential Manager, never in the vault. The app only reads: it can't change your notes, calendar or tasks."; font-size: 14px; color: Theme.soft; wrap: word-wrap; }
+        Label { text: "Keys are kept in Windows Credential Manager, never in the vault. The app never changes your notes or your calendar. In Todoist it changes only the tasks you tick off, add or edit here."; font-size: 14px; color: Theme.soft; wrap: word-wrap; }
         VerticalLayout { padding-top: 14px; Label { text: Data.version; font-size: 14px; color: Theme.soft; wrap: word-wrap; } }
     } } }
 }
@@ -373,6 +378,8 @@ export component Dash inherits Window {
     property <bool> scenic: Data.opts.scene > 0;
     init => { Theme.apply(); }
     title: "Vault Desk";
+    no-frame: Data.opts.desk;
+    always-on-top: Data.opts.desk && Data.opts.place == 2;
     icon: @image-url("app-256.png");
     background: scenic ? @linear-gradient(180deg, Art.top, Art.bottom) : Theme.bg;
     default-font-family: Theme.font;
@@ -399,10 +406,13 @@ export component Dash inherits Window {
             reject
         }
         if root.scenic: Image { source: Art.scene; width: max(2560px, root.width); height: 520px; image-fit: cover; x: (root.width - self.width) / 2; y: root.height - self.height; }
+        // On the desktop there is no title bar, so the top of the page moves it.
+        if Data.opts.desk: TouchArea { x: 0; y: 0; width: root.width; height: 106px; mouse-cursor: Data.opts.locked ? default : move; pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { Act.drag(2, e.modifiers.shift); } } }
         VerticalLayout { x: 0; y: 0; width: root.width; height: root.height; padding: 18px; padding-top: 16px; spacing: 12px;
             // The cards stop above the skyline.
             padding-bottom: !root.scenic ? 18px : root.height < 760px ? 44px : 92px;
-            HorizontalLayout { spacing: 16px; height: 78px;
+            Rectangle { height: 78px;
+            HorizontalLayout { spacing: 16px;
                 Badge { size: 78px; shape: Art.scallop; tint: Theme.tone;
                     VerticalLayout { alignment: center; spacing: -5px;
                         Label { text: Data.day; font-size: 27px; font-weight: 800; horizontal-alignment: center; }
@@ -430,8 +440,10 @@ export component Dash inherits Window {
                         IconButton { plate: true; size: 46px; name: "Refresh"; icon: root.i-refresh; clicked => { Act.refresh(); } }
                         IconButton { plate: true; size: 46px; name: "Light or dark"; icon: root.i-theme; clicked => { Act.set-opt("theme", Theme.dark ? 1 : 2); } }
                         IconButton { plate: true; size: 46px; name: "Settings"; icon: root.i-settings; clicked => { Act.settings(); } }
+                        if Data.opts.desk: IconButton { plate: true; size: 46px; name: "Close the dashboard"; icon: Art.close; clicked => { Act.toggle-dash(); } }
                     }
                 }
+            }
             }
             if Data.page != 3 && (Data.page != 2 || Data.query != ""): Ribbon { }
             if Data.problem != "": Rectangle { border-radius: 16px; background: Theme.late-tone; height: pl.preferred-height; pl := HorizontalLayout { padding: 9px; padding-left: 18px; padding-right: 18px; Label { text: Data.problem; font-size: 14px; wrap: word-wrap; color: Theme.dark ? #ffdad4 : #7a150d; } } }
@@ -447,5 +459,12 @@ export component Dash inherits Window {
                 if Data.page == 3: VaultPage { }
             }
         }
+    }
+    Overlay { width: root.width; height: root.height; }
+    if Data.opts.desk && !Data.opts.locked: Rectangle { border-width: 2px; border-color: Theme.accent; }
+    if Data.opts.desk && !Data.opts.locked: Rectangle {
+        x: parent.width - 22px; y: parent.height - 22px; width: 22px; height: 22px;
+        Rectangle { x: 6px; y: 6px; width: 10px; height: 10px; border-radius: 3px; background: Theme.accent; }
+        TouchArea { mouse-cursor: nwse-resize; pointer-event(e) => { if (e.kind == PointerEventKind.down) { Act.resize(2); } } }
     }
 }

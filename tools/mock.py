@@ -2,6 +2,8 @@ import http.server, json, sys, datetime, hashlib, base64, urllib.parse as U
 CH={}; ROT=[0]; EXP=int(sys.argv[3]) if len(sys.argv)>3 else 3600
 def gev(t,a,b,**k): return dict({'summary':t,'start':{'dateTime':a+'+08:00'},'end':{'dateTime':b+'+08:00'},'status':'confirmed'},**k)
 GC={'me@x.test':[gev('💼 Career block','2026-12-25T14:00:00','2026-12-25T16:00:00',description='<b>Portfolio</b><br>Then LinkedIn'),gev('🎄 Christmas dinner','2026-12-25T18:30:00','2026-12-25T21:00:00',location='Home'),gev('Declined thing','2026-12-26T10:00:00','2026-12-26T11:00:00',attendees=[{'self':True,'responseStatus':'declined'}]),gev('🎬 Movie with friends','2026-12-30T11:00:00','2026-12-30T13:30:00')]+[gev('🏃 Treadmill','2026-12-%02dT10:05:00'%d,'2026-12-%02dT11:05:00'%d) for d in range(20,32)],'family#1@group.test':[gev('Family lunch','2026-12-27T12:00:00','2026-12-27T14:00:00'),{'summary':'New Year','start':{'date':'2027-01-01'},'end':{'date':'2027-01-02'}}],'holidays@test':[{'summary':'Rizal Day','start':{'date':'2026-12-30'},'end':{'date':'2026-12-31'}}]}
+TASKS=[{"id":"6abc","project_id":"p4","content":"Dec 28: Buy printer ink","due":{"date":"2026-12-28"},"priority":3,"checked":False,"description":"Black only"},{"id":"6abd","project_id":"p2","content":"Return library book","due":{"date":"2026-12-25"},"priority":1,"checked":False,"description":""},{"id":"6abe","project_id":"p2","content":"Draft the thesis outline","due":{"date":"2027-01-06"},"priority":2,"checked":False,"description":"Three sections: background, method, plan.\nAsk the adviser which template to use, then send the first page before the group call."},{"id":"6abf","project_id":"p2","parent_id":"6abe","content":"Collect sources","due":{"date":"2027-01-02"},"priority":1,"checked":False,"description":""},{"id":"6abg","project_id":"p1","content":"Wrap the gifts","due":{"date":"2026-12-24"},"priority":1,"checked":False,"description":""},{"id":"6abh","project_id":"p3","content":"Finish the winter event","due":None,"priority":1,"checked":False,"description":"Two stages left"}]
+TASKS.append({'id':'6abi','project_id':'p1','content':'Water the plants','due':{'date':'2026-12-25','is_recurring':True,'string':'every 3 days'},'priority':1,'checked':False,'description':''})
 MODE = sys.argv[2] if len(sys.argv) > 2 else 'ok'
 def ev(uid, title, start, end, rrule=''):
     return f"BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART;TZID=Asia/Manila:{start}\r\nDTEND;TZID=Asia/Manila:{end}\r\n{rrule}SUMMARY:{title}\r\nEND:VEVENT\r\n"
@@ -18,6 +20,33 @@ class H(http.server.BaseHTTPRequestHandler):
         raw=s.rfile.read(int(s.headers.get('Content-Length',0))).decode(); p=s.path
         if p=='/oauth/register':
             j=json.loads(raw); CH['reg']=j['redirect_uris'][0]; print('register',j['scope'],j['token_endpoint_auth_method'],flush=True); return s.out(dict(j,client_id='tdd_1',client_secret='sss'),201)
+        if p.startswith('/api/v1/tasks'):
+            b=json.loads(raw or '{}'); print('CHANGE',p[13:],json.dumps(b,ensure_ascii=False),flush=True)
+            if MODE=='slow': import time; time.sleep(1.5)
+            if MODE in('403','500'): return s.out({},int(MODE))
+            if p.endswith('/quick'):
+                w=b['text']; t={'id':'n%d'%len(TASKS),'project_id':'p0','content':w,'due':None,'priority':1,'checked':False,'description':''}
+                if w.endswith(' tomorrow'): t['content']=w[:-9]; t['due']={'date':'2026-12-26'}
+                TASKS.append(t); return s.out(t)
+            q=p[14:].split('/'); t=next((x for x in TASKS if x['id']==q[0]),None)
+            if not t: return s.out({},404)
+            if q[1:]==['close']:
+                if (t['due'] or {}).get('is_recurring'): t['due']['date']=str(datetime.date.fromisoformat(t['due']['date'])+datetime.timedelta(3)); return s.out(None)
+                for x in TASKS:
+                    if x is t or x.get('parent_id')==t['id']: x['checked']=True
+                return s.out(None)
+            if q[1:]==['reopen']: t['checked']=False; return s.out(None)
+            if q[1:]==['move']:
+                if 'parent_id' in b: t['parent_id']=b['parent_id']; t['project_id']=next(x['project_id'] for x in TASKS if x['id']==b['parent_id'])
+                else: t['project_id']=b['project_id']; t.pop('parent_id',None)
+                return s.out(t)
+            d=b.pop('due_string',None); b.pop('due_lang',None)
+            if d=='no date': t['due']=None
+            elif d and 'blah' in d: return s.out({'error':'Due date is invalid'},400)
+            elif d: t['due']={'date':'2027-01-01','string':d}
+            if 'due_date' in b: t['due']={'date':b.pop('due_date')}
+            if 'due_datetime' in b: t['due']={'date':b.pop('due_datetime')}
+            t.update(b); return s.out(t)
         f=dict(U.parse_qsl(raw)); print('POST',p,f.get('grant_type'),flush=True)
         if p=='/token':
             if f.get('grant_type')=='authorization_code':
@@ -48,7 +77,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if MODE == '401': s.send_response(401); s.end_headers(); return
         if s.path.startswith('/calendar'): b, t = ICS.encode(), 'text/calendar'
         elif s.path.startswith('/api/v1/projects'): b, t = json.dumps({'results':[{'id':'p%d'%i,'name':n,'child_order':i,'inbox_project':n=='Inbox'} for i,n in enumerate(['Inbox','Personal','School','Gaming','Shopping'])],'next_cursor':None}).encode(), 'application/json'
-        else: b, t = json.dumps({"results":[{"id":"6abc","project_id":"p4","content":"Dec 28: Buy printer ink","due":{"date":"2026-12-28"},"priority":3,"checked":False,"description":"Black only"},{"id":"6abd","project_id":"p2","content":"Return library book","due":{"date":"2026-12-25"},"priority":1,"checked":False,"description":""},{"id":"6abe","project_id":"p2","content":"Draft the thesis outline","due":{"date":"2027-01-06"},"priority":2,"checked":False,"description":"Three sections: background, method, plan.\nAsk the adviser which template to use, then send the first page before the group call."},{"id":"6abf","project_id":"p2","parent_id":"6abe","content":"Collect sources","due":{"date":"2027-01-02"},"priority":1,"checked":False,"description":""},{"id":"6abg","project_id":"p1","content":"Wrap the gifts","due":{"date":"2026-12-24"},"priority":1,"checked":False,"description":""},{"id":"6abh","project_id":"p3","content":"Finish the winter event","due":None,"priority":1,"checked":False,"description":"Two stages left"}],"next_cursor":None}).encode(), 'application/json'
+        else: b, t = json.dumps({"results":[x for x in TASKS if not x["checked"]],"next_cursor":None}).encode(), 'application/json'
         s.send_response(200); s.send_header('Content-Type', t); s.send_header('Content-Length', str(len(b))); s.end_headers(); s.wfile.write(b)
     def log_message(*a): pass
 http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()

@@ -1,6 +1,6 @@
 # Vault Desk
 
-A small Windows app over an Obsidian vault: an agenda widget for the desktop and a full dashboard. It only reads the vault. Nothing in it can change a note, a calendar event or a task.
+A small Windows app over an Obsidian vault: an agenda widget for the desktop and a full dashboard. It never changes a note or a calendar event. Tasks in Todoist can be ticked off, added and edited in it.
 
 ## Run it
 
@@ -23,15 +23,37 @@ They work like the ones in Agenda Widget.
 | Tasks | Open the task board | Hide or show the tasks | Settings |
 | Moon | Light or dark | | Settings |
 | Refresh | Refresh | | |
-| Dashboard | Open the dashboard | | |
+| Dashboard | Open or close the dashboard | | |
 
 Scrolling on Refresh changes how many days show. The calendar and the task board open beside the widget and fill the rest of the screen's width. Press the button again, or Esc, to close them. Click a day to see all of it. Scroll to go week by week.
 
-Moved the widget? Right click the lock, or choose **Put it back** in Settings or in the tray menu. It returns to its first place, or to the spot you saved.
+The widget, the calendar, the task board and the dashboard live on the desktop. When you open one, it comes to the front. When you go to another app, they go behind it, and Show desktop (Win+D) brings you back to them. They have no taskbar button and don't show in Alt+Tab. If you would rather have the dashboard as a normal window, change it in Settings, under **Dashboard**.
 
-**Start with Windows** is at the top of Settings and in the tray menu. Put the .exe in its own folder first.
+The dashboard opens beside the widget. Unlock with the lock, then drag its top to move it and its corner to resize it. It stays where you put it.
 
-Keys: Ctrl+K searches and Enter opens the first match. Alt+1 to Alt+8 open the shortcuts. Esc goes back to the day. F5 refreshes. Hold Shift and drag the widget's top bar to move it while it's locked.
+Moved the widget? Right click the lock, or choose **Put it back** in Settings or in the tray menu. It returns to its first place, or to the spot you saved, and the dashboard goes back beside it.
+
+**Tray menu:** a check mark shows what is on: Show the widget, Lock the widget, Todoist tasks only, and Start with Windows. Put the .exe in its own folder before you switch on Start with Windows.
+
+## Tasks in Todoist
+
+A task with a circle is in Todoist. A task without one is only in your vault or in Google Tasks, and the app can only read it.
+
+- **Tick the circle** to complete it. **Undo** shows for 10 seconds. A repeating task moves to its next date instead, as in Todoist.
+- **Click the task** for **Edit** and **Add subtask**. Edit changes the title, details, date, priority and project.
+- **Add task** and the plus signs make a new one. You can type "Buy milk tomorrow #Shopping p1" in the title.
+- **Todoist only**, on the task board and in Settings, leaves out the tasks from your vault and Google Tasks in every window.
+- If a title opens with its date, such as "Jan 4: Buy it", that date changes along with the real one.
+
+Ticking off a task that is also a note in your vault leaves the note as it is. The app then hides that note and says how many still say open. It has no delete: do that in Todoist.
+
+## Calendar views
+
+**All** shows everything. **No routine** leaves out the blocks of your usual day. **Events** shows only events, and **Tasks** only what's due. A block counts as routine when its description says so, as in "[Holiday routine]", when it has the same title on four days within a week, or when it is sleep.
+
+## Keys
+
+Ctrl+K searches and Enter opens the first match. Alt+1 to Alt+8 open the shortcuts. Esc goes back to the day. F5 refreshes. Hold Shift and drag the widget's top bar to move it while it's locked.
 
 ## What's in it
 
@@ -46,9 +68,9 @@ To remove it: turn off **Start with Windows** and disconnect the accounts in Set
 
 ## Connect Google and Todoist (optional)
 
-Everything here happens in the app's Settings and in your own browser. The app never sees a password. What it stores goes into Windows Credential Manager under your Windows account, and into nothing else. Both sign-ins ask for reading only.
+Everything here happens in the app's Settings and in your own browser. The app never sees a password. What it stores goes into Windows Credential Manager under your Windows account, and into nothing else. Google is asked for reading only. Todoist is asked for reading and changing tasks, not for deleting them.
 
-**Todoist:** press **Sign in with Todoist** and agree on Todoist's page. That's all. (An API token still works as a second way.)
+**Todoist:** press **Sign in with Todoist** and agree on Todoist's page. That's all. If you signed in with version 0.4, press **Allow changes** once. (An API token still works as a second way.)
 
 **Google, all calendars and Google Tasks:** Google only lets an app sign in when the app is registered, and that registration is yours to make, once. It takes about ten clicks and costs nothing.
 

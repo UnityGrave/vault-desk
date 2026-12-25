@@ -12,6 +12,12 @@ impl Default for State { fn default() -> Self { State { kind: 0, at: NaiveDate::
 fn keep<T: Clone + PartialEq + 'static>(n: usize, v: &mut Vec<Rc<VecModel<T>>>) { v.truncate(n); while v.len() < n { v.push(Default::default()); } }
 
 const GAP: f32 = 12.0;
+/// Where the dashboard goes when it sits on the desktop: the same place, but never too small for it.
+pub fn roomy(area: (i32, i32, i32, i32), w: (i32, i32, i32, i32), k: f32) -> (i32, i32, u32, u32) {
+    let (x, y, cw, ch) = place(area, w, k);
+    let (cw, ch) = ((cw as i32).max((1180.0 * k) as i32), (ch as i32).max((700.0 * k) as i32).min(area.3 - area.1));
+    (x.min(area.2 - cw).max(area.0), y.min(area.3 - ch).max(area.1), cw as u32, ch as u32)
+}
 /// Where the panel goes: left, top, width and height. It fills the side of the widget that has the most room, which is the left
 /// one when the widget stands at the right edge. `area` is the free part of the screen, and `k` the screen's scale.
 pub fn place(area: (i32, i32, i32, i32), w: (i32, i32, i32, i32), k: f32) -> (i32, i32, u32, u32) {
@@ -34,23 +40,26 @@ impl App {
         let h = p.window().size().height as f32 / p.window().scale_factor();
         (((h - 90.0) / 290.0).round() as i64).clamp(1, 5)
     }
+    /// The calendar can leave the routine blocks out, or show only events or only tasks.
+    fn shows(&self, i: &Item) -> bool { match self.cfg.show { 0 => true, 3 => false, _ => !i.routine } }
     /// Everything on one day, and whether the calendar has something to say about it. The weekly routine is a plan
     /// for the days ahead, so without a calendar it shows for two weeks from today and not in the past.
     fn cal_day(&self, d: NaiveDate) -> Vec<Item> {
         let n = (d - self.today()).num_days();
         if self.cal_items().next().is_none() && !(0..14).contains(&n) { return vec![]; }
-        self.day(d)
+        let mut v = self.day(d);
+        v.retain(|i| self.shows(i)); v
     }
 
     pub fn draw_panel(&mut self, t: NaiveDateTime, today: NaiveDate, groups: &[(Group, Vec<vault::Task>)]) {
         let Some(p) = &self.panel else { return };
         let g = p.global::<Data>();
         let q = self.side.query.trim().to_string();
-        g.set_panel(self.side.kind); g.set_cal_month(self.cfg.month); g.set_board(self.cfg.board);
+        g.set_panel(self.side.kind); g.set_cal_month(self.cfg.month); g.set_cal_show(self.cfg.show); g.set_board(self.cfg.board);
         if self.side.kind == 2 {
             let parts = groups.iter().flat_map(|g| &g.1).any(|k| !k.parent.is_empty());
             let by = if self.cfg.board == 2 && !parts { 0 } else { self.cfg.board };
-            let mut lanes = board(groups, by, &[&self.lists[..], &self.google.lists[..]].concat());
+            let mut lanes = board(groups, by, &self.projects.iter().map(|p| p.1.clone()).chain(self.google.lists.iter().filter(|_| !self.only_todoist()).cloned()).collect::<Vec<_>>());
             let all: usize = lanes.iter().map(|l| l.1.len()).sum();
             if !q.is_empty() { for l in &mut lanes { l.1.retain(|k| found(&q, &[&k.title, &k.text, &k.list, &k.parent, &due_on(k.due, today)])); } }
             let shown: usize = lanes.iter().map(|l| l.1.len()).sum();
@@ -66,17 +75,19 @@ impl App {
                     if place.starts_with("part") { place.replace_range(..1, "P"); }
                     // What the card says when it is open, apart from the text it already shows
                     let note = match k.other_due { Some(d) => format!("The vault says {}.", d.format("%b %-d")), None => String::new() };
-                    Job { title: r.title, when: s(when), r#where: s(place), late: r.late, today: r.current, text: s(k.text.trim()), note: s(note), path: r.path, link: r.link }
+                    Job { title: r.title, when: s(when), r#where: s(place), late: r.late, today: r.current, text: s(k.text.trim()), note: s(note), path: r.path, link: r.link, id: r.id, done: r.done }
                 }).collect());
             }
-            sync(&self.side.m.lanes, lanes.iter().zip(&self.side.m.jobs).map(|((n, l), m)| Lane { name: s(n), count: l.len() as i32, jobs: ModelRc::from(m.clone()) }).collect());
+            // A new task can go into a Todoist project, or on today.
+            let own = |i: usize| self.todoist_on && if by == 0 { i < self.projects.len() } else { by == 1 && i == 1 };
+            sync(&self.side.m.lanes, lanes.iter().zip(&self.side.m.jobs).enumerate().map(|(i, ((n, l), m))| Lane { name: s(n), count: l.len() as i32, jobs: ModelRc::from(m.clone()), add: own(i), day: if by == 1 { 0 } else { -9999 } }).collect());
             g.set_board(by); g.set_board_parts(parts);
             g.set_board_line(s(if q.is_empty() { format!("{all} open") } else { format!("{shown} of {all}") }));
             return;
         }
         let month = self.cfg.month;
         let (from, n) = weeks(self.side.at, month, self.cal_rows());
-        let tasks: Vec<&vault::Task> = groups.iter().flat_map(|g| &g.1).filter(|k| k.due.is_some()).collect();
+        let tasks: Vec<&vault::Task> = groups.iter().flat_map(|g| &g.1).filter(|k| k.due.is_some() && self.cfg.show != 2).collect();
         keep(n as usize * 7, &mut self.side.m.chips);
         let mut days = vec![];
         for (i, m) in self.side.m.chips.iter().enumerate() {
@@ -101,7 +112,7 @@ impl App {
                 (c, None) => format!("Found on {c} {}", if c == 1 { "day" } else { "days" }),
             }
         }));
-        g.set_cal_line(s(if self.cal_items().next().is_some() { "" } else if self.has_calendar() { "Your calendar hasn't loaded yet." } else if self.routine.is_some() { "This is your weekly routine for the next 2 weeks. Connect Google Calendar to see your real events." } else { "Connect Google Calendar to see your events here." }));
+        g.set_cal_line(s(if self.cfg.show == 3 { "" } else if self.cal_items().next().is_some() { "" } else if self.has_calendar() { "Your calendar hasn't loaded yet." } else if self.cfg.show > 0 { "Your vault only has the routine, so there are no events to show yet. Connect Google Calendar to see them." } else if self.routine.is_some() { "This is your weekly routine for the next 2 weeks. Connect Google Calendar to see your real events." } else { "Connect Google Calendar to see your events here." }));
         // The day that is open at the side
         let mut r = vec![];
         if let Some(d) = self.side.pick {
@@ -110,21 +121,22 @@ impl App {
             if !due.is_empty() { r.push(head("Due", due.len().to_string())); r.extend(due.iter().map(|k| self.task(k, today))); }
             let list = self.cal_day(d);
             if !list.is_empty() { if !due.is_empty() { r.push(head("Planned", String::new())); } r.extend(list.iter().map(|i| self.block(i, t))); }
-            if r.is_empty() { r.push(Row { kind: 5, title: s("Nothing planned."), ..Default::default() }); }
+            if r.is_empty() { r.push(Row { kind: 5, title: s(match self.cfg.show { 2 => "No events.", 3 => "No tasks due.", _ => "Nothing planned." }), ..Default::default() }); }
             stack(&mut r);
         }
         sync(&self.side.m.day, r);
+        g.set_cal_day_id(self.side.pick.map_or(0, |d| (d - today).num_days() as i32));
         g.set_cal_day_title(s(self.side.pick.map_or(String::new(), |d| due_on(Some(d), today).replacen(&d.format("%a").to_string(), &d.format("%A").to_string(), 1))));
     }
 
     /// The days from today on that hold a match.
     fn hit_days(&self, q: &str, groups: &[(Group, Vec<vault::Task>)]) -> Vec<NaiveDate> {
         let (today, cut) = (self.today(), self.cfg.cutoff as u32);
-        let mut v: Vec<NaiveDate> = groups.iter().flat_map(|g| &g.1).filter(|k| found(q, &[&k.title, &k.text])).filter_map(|k| k.due).collect();
+        let mut v: Vec<NaiveDate> = groups.iter().filter(|_| self.cfg.show != 2).flat_map(|g| &g.1).filter(|k| found(q, &[&k.title, &k.text])).filter_map(|k| k.due).collect();
         let title = |i: &Item| if self.cfg.private { i.title.clone() } else { public_title(&i.title).to_string() };
         if self.cal_items().next().is_some() {
-            v.extend(self.cal_items().filter(|i| i.end.date() >= today && found(q, &[&title(i), &i.detail, &i.source])).map(|i| if i.all_day { i.start.date() } else { agenda::day_of(i.start, cut) }));
-        } else { v.extend((0..14).map(|n| today + Duration::days(n)).filter(|d| self.day(*d).iter().any(|i| found(q, &[&i.title, &i.detail, &i.source])))); }
+            v.extend(self.cal_items().filter(|i| self.shows(i) && i.end.date() >= today && found(q, &[&title(i), &i.detail, &i.source])).map(|i| if i.all_day { i.start.date() } else { agenda::day_of(i.start, cut) }));
+        } else { v.extend((0..14).map(|n| today + Duration::days(n)).filter(|d| self.cal_day(*d).iter().any(|i| found(q, &[&i.title, &i.detail, &i.source])))); }
         v.retain(|d| *d >= today); v.sort(); v.dedup(); v
     }
 
@@ -132,29 +144,30 @@ impl App {
     pub fn show_panel(&mut self, kind: i32) {
         if self.panel.is_some() && self.side.kind == kind { self.close_panel(); return; }
         self.side.query.clear(); self.side.pick = None; self.side.at = self.today(); self.side.kind = kind;
-        if let Some(p) = &self.panel { p.global::<Data>().set_panel_query(s("")); p.window().request_redraw(); self.draw(); return; }
+        if let Some(p) = &self.panel { p.global::<Data>().set_panel_query(s("")); p.window().request_redraw(); win::opened(1); win::to_front(p.window()); self.draw(); return; }
         NEXT_IS_WIDGET.set(true);
         let p = match Panel::new() { Ok(p) => p, Err(_) => { self.side.kind = 0; return } };
         bind!(p, self);
-        let g = p.global::<Data>();
+        let g = p.global::<Data>(); g.set_here(1);
         g.set_cal(ModelRc::from(self.side.m.cal.clone())); g.set_lanes(ModelRc::from(self.side.m.lanes.clone())); g.set_cal_day(ModelRc::from(self.side.m.day.clone()));
         art!(p);
         p.window().on_close_requested(|| { post(|a| a.close_panel()); slint::CloseRequestResponse::HideWindow });
         self.panel = Some(p);
         self.place_panel();
         self.draw();
+        win::opened(1);
         let _ = self.panel.as_ref().unwrap().show();
         #[cfg(feature = "testkit")]
         self.panel.as_ref().unwrap().window().on_winit_window_event({ let mut first = true; move |_, e| {
             if first && matches!(e, winit::event::WindowEvent::RedrawRequested) { first = false; Timer::single_shot(std::time::Duration::ZERO, || mark("panel")); }
             EventResult::Propagate
         }});
-        Timer::single_shot(std::time::Duration::ZERO, || { with(|a| { a.place_panel(); a.style(); a.draw(); }); });
+        Timer::single_shot(std::time::Duration::ZERO, || { with(|a| { a.place_panel(); a.style(); if let Some(p) = &a.panel { win::to_front(p.window()); } a.draw(); }); });
     }
     /// Gives the window's memory back. Its own buttons call this through the event loop, never while they still run.
     pub fn close_panel(&mut self) {
         if let Some(p) = self.panel.take() { let _ = p.hide(); }
-        win::forget_panel(); self.side.kind = 0; self.draw();
+        win::forget(1); self.side.kind = 0; if self.edits.form_on(1) { self.close_form(); } self.draw();
     }
     /// The panel goes where the widget goes.
     pub fn place_panel(&self) {
@@ -165,6 +178,40 @@ impl App {
         let win = p.window();
         if win.size() != slint::PhysicalSize::new(cw, ch) { win.set_size(slint::PhysicalSize::new(cw, ch)); }
         if win.position() != slint::PhysicalPosition::new(x, y) { win.set_position(slint::PhysicalPosition::new(x, y)); }
+    }
+    /// The dashboard goes along with the widget too, until it gets a place of its own.
+    pub fn place_dash(&mut self) {
+        let (true, Some(d)) = (self.cfg.desk, &self.dash) else { return };
+        let w = self.widget.as_ref().filter(|_| self.cfg.widget).map(|w| w.window());
+        let g = match self.cfg.dash_geo.filter(|g| on_screen(g.0, g.1)) {
+            Some(g) => g,
+            None => {
+                let Some(area) = w.and_then(win::area_of).or_else(win::work_area) else { return };
+                let at = w.map_or((area.2, area.1, 0, area.3 - area.1), |w| { let (p, z) = (w.position(), w.size()); (p.x, p.y, z.width as i32, z.height as i32) });
+                roomy(area, at, w.map_or(1.0, |w| w.scale_factor()))
+            }
+        };
+        self.dash_at = Some(g);
+        let win = d.window();
+        if win.size() != slint::PhysicalSize::new(g.2, g.3) { win.set_size(slint::PhysicalSize::new(g.2, g.3)); }
+        if win.position() != slint::PhysicalPosition::new(g.0, g.1) { win.set_position(slint::PhysicalPosition::new(g.0, g.1)); }
+    }
+    /// Remembers where the dashboard was moved to.
+    pub fn note_dash(&mut self) {
+        let (true, Some(d)) = (self.cfg.desk, &self.dash) else { return };
+        let (p, z) = (d.window().position(), d.window().size());
+        let g = Some((p.x, p.y, z.width, z.height));
+        if g != self.dash_at && z.width > 0 && p.x > -30000 { self.dash_at = g; self.cfg.dash_geo = g; self.cfg.save(); }
+    }
+    pub fn close_dash(&mut self) {
+        self.note_dash();
+        if self.edits.form_on(2) { self.close_form(); }
+        if let Some(d) = self.dash.take() { let _ = d.hide(); }
+        win::forget(2);
+        self.page = 0; self.pick = 0; self.pill = 0; self.trail.clear();
+        if self.cfg.dash_open { self.cfg.dash_open = false; self.cfg.save(); }
+        if self.tray.is_none() && !self.cfg.widget { let _ = slint::quit_event_loop(); }
+        self.draw();
     }
     /// 1 and -1 are a turn of the wheel, 2 and -2 a press of the arrows, 0 goes back to today.
     pub fn cal_move(&mut self, n: i32) {
@@ -187,7 +234,8 @@ impl App {
     pub fn panel_enter(&mut self) {
         let q = self.side.query.trim().to_string();
         if self.side.kind != 1 || q.is_empty() { return; }
-        let (groups, _) = agenda::merge(&self.tasks.open, &self.apps(), self.today(), self.cfg.private);
+        let (groups, _, _) = self.all_tasks();
+        let groups = if self.cfg.show == 2 { vec![] } else { groups };
         let hits = self.hit_days(&q, &groups);
         let (from, n) = weeks(self.side.at, self.cfg.month, self.cal_rows());
         if let Some(d) = hits.iter().find(|d| **d >= from + Duration::days(7 * n)).or(hits.first()) { self.side.at = *d; self.draw(); }

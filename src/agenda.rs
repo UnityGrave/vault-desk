@@ -7,7 +7,9 @@ use chrono::{Duration, NaiveDate, NaiveDateTime, Timelike};
 pub enum Kind { Sleep, Move, Care, Food, Jp, Game, Work, Class, Travel, Make, Show, Other }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Item { pub title: String, pub start: NaiveDateTime, pub end: NaiveDateTime, pub all_day: bool, pub detail: String, pub kind: Kind, pub source: String }
+pub struct Item { pub title: String, pub start: NaiveDateTime, pub end: NaiveDateTime, pub all_day: bool, pub detail: String, pub kind: Kind, pub source: String,
+    /// A block of the usual day, and not something that happens once.
+    pub routine: bool }
 
 /// Words first, because the routine file labels a shower and a dinner the same way.
 pub fn kind_of(title: &str, label: &str) -> Kind {
@@ -29,6 +31,19 @@ pub fn kind_of(title: &str, label: &str) -> Kind {
 /// Calendar titles often open with an emoji. The app draws its own icon, so the emoji goes.
 pub fn strip_icon(s: &str) -> &str {
     s.trim_start_matches(|c: char| { let u = c as u32; c.is_whitespace() || u == 0xFE0F || u == 0x200D || (0x2190..=0x2BFF).contains(&u) || (0x1F000..=0x1FAFF).contains(&u) })
+}
+
+/// A block says so itself, as in "[Holiday routine]" or "Part of the weekly routine".
+pub fn says_routine(text: &str) -> bool {
+    let t = text.to_lowercase();
+    t.contains("weekly routine") || t.contains("daily routine") || t.split('[').skip(1).any(|x| x.split_once(']').is_some_and(|x| x.0.len() < 40 && x.0.contains("routine")))
+}
+/// Marks what has the same title on four days or more within a week, and sleep. A class twice a week stays an event.
+pub fn mark_routine(items: &mut [Item]) {
+    let mut days: std::collections::HashMap<String, Vec<NaiveDate>> = Default::default();
+    for i in items.iter().filter(|i| !i.all_day) { days.entry(i.title.clone()).or_default().push(i.start.date()); }
+    days.retain(|_, v| { v.sort(); v.dedup(); v.windows(4).any(|w| (w[3] - w[0]).num_days() < 7) });
+    for i in items.iter_mut().filter(|i| !i.all_day) { i.routine |= i.kind == Kind::Sleep || days.contains_key(&i.title); }
 }
 
 /// The day that a moment belongs to when the day ends at `cutoff` o'clock instead of midnight.
@@ -124,7 +139,9 @@ pub fn drop_date_prefix(s: &str) -> &str {
 }
 
 /// One list from the vault and Todoist, grouped and sorted. A task that is in both shows once.
-pub fn merge(vault: &[Task], todoist: &[Task], today: NaiveDate, show_private: bool) -> (Vec<(Group, Vec<Task>)>, usize) {
+/// `ticked` names the vault tasks that were ticked off in Todoist from here. They stay away, and the last number counts them.
+pub fn merge(vault: &[Task], todoist: &[Task], today: NaiveDate, show_private: bool, ticked: &[String]) -> (Vec<(Group, Vec<Task>)>, usize, usize) {
+    let mut left = 0;
     let mut all: Vec<Task> = todoist.to_vec();
     let mut hidden = 0;
     for v in vault {
@@ -133,7 +150,7 @@ pub fn merge(vault: &[Task], todoist: &[Task], today: NaiveDate, show_private: b
             if t.text.is_empty() { t.text = v.text.clone(); }
             if v.due.is_some() && v.due != t.due { t.other_due = v.due; }
             t.private |= v.private;
-        } else { all.push(v.clone()); }
+        } else if ticked.contains(&ticked_key(v)) { left += (show_private || !v.private) as usize; } else { all.push(v.clone()); }
     }
     if !show_private { all.retain(|t| { hidden += t.private as usize; !t.private }); }
     let mut out = vec![];
@@ -142,8 +159,10 @@ pub fn merge(vault: &[Task], todoist: &[Task], today: NaiveDate, show_private: b
         l.sort_by(|a, b| match g { Group::Late | Group::Old => b.due.cmp(&a.due), _ => a.due.cmp(&b.due) }.then(b.high.cmp(&a.high)).then(a.title.cmp(&b.title)));
         if !l.is_empty() { out.push((g, l)); }
     }
-    (out, hidden)
+    (out, hidden, left)
 }
+/// Its note and its date, so a task that gets a new date in the vault shows again.
+pub fn ticked_key(v: &Task) -> String { format!("{}|{}", v.note, v.due.map_or(String::new(), |d| d.to_string())) }
 /// A pill named after a meal ("Dinner, then ...") stays off the screen while private things are hidden.
 pub fn public_title(s: &str) -> &str { s.split_once(", then ").map_or(s, |x| x.0) }
 

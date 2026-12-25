@@ -34,13 +34,13 @@ const R: &str = r#"{"updated":"2026-12-25","defaultMode":"break","days":[
     assert_eq!(strip_icon("日本語"), "日本語"); assert_eq!(strip_icon("(Group) x"), "(Group) x");
     assert_eq!(drop_date_prefix("Jan 4: Buy it"), "Buy it"); assert_eq!(drop_date_prefix("Note: Buy it"), "Note: Buy it"); assert_eq!(drop_date_prefix("Marker 3: x"), "x".replace('x', "x"));
 }
-fn task(title: &str, due: Option<&str>, tdst: bool, private: bool) -> vault::Task { vault::Task { title: title.into(), due: due.map(d), private, high: false, text: String::new(), note: if tdst { String::new() } else { "n.md".into() }, app: if tdst { "Todoist" } else { "" }, todoist: tdst.then(|| "1".into()), other_due: None, list: "School".into(), parent: String::new() } }
+fn task(title: &str, due: Option<&str>, tdst: bool, private: bool) -> vault::Task { vault::Task { title: title.into(), due: due.map(d), private, high: false, text: String::new(), note: if tdst { String::new() } else { "n.md".into() }, app: if tdst { "Todoist" } else { "" }, todoist: tdst.then(|| "1".into()), list: "School".into(), ..Default::default() } }
 #[test] fn the_same_task_in_both_places_shows_once() {
     let v = [task("Print the form for the Jan 8 trip", Some("2027-01-06"), false, true), task("Secret", None, false, true), task("Old", Some("2026-08-01"), false, false)];
     let td = [task("Print the form for the Jan 8 trip", Some("2027-01-05"), true, false)];
-    let (g, hidden) = merge(&v, &td, d("2026-12-25"), false);
+    let (g, hidden, _) = merge(&v, &td, d("2026-12-25"), false, &[]);
     assert_eq!(hidden, 2, "private in the vault stays private when Todoist has it too"); assert_eq!(g.iter().map(|x| (x.0, x.1.len())).collect::<Vec<_>>(), [(Group::Old, 1)]);
-    let (g, hidden) = merge(&v, &td, d("2026-12-25"), true);
+    let (g, hidden, _) = merge(&v, &td, d("2026-12-25"), true, &[]);
     assert_eq!(hidden, 0); assert_eq!(g.iter().map(|x| (x.0, x.1.len())).collect::<Vec<_>>(), [(Group::Old, 1), (Group::Later, 1), (Group::NoDate, 1)]);
     assert_eq!((g[1].1[0].note.as_str(), g[1].1[0].other_due), ("n.md", Some(d("2027-01-06"))));
 }
@@ -123,7 +123,7 @@ BEGIN:VEVENT\r\nDTSTART;TZID=Asia/Manila:20200101T080000\r\nDTEND;TZID=Asia/Mani
 }
 #[test] fn today_comes_first_and_late_stays_together() {
     let v = [task("a", Some("2026-12-20"), false, false), task("b", Some("2026-12-25"), false, false), task("c", Some("2026-09-01"), false, false), task("d", None, false, false)];
-    assert_eq!(merge(&v, &[], d("2026-12-25"), false).0.iter().map(|x| x.0).collect::<Vec<_>>(), [Group::Today, Group::Late, Group::Old, Group::NoDate]);
+    assert_eq!(merge(&v, &[], d("2026-12-25"), false, &[]).0.iter().map(|x| x.0).collect::<Vec<_>>(), [Group::Today, Group::Late, Group::Old, Group::NoDate]);
 }
 #[test] fn private_labels_and_pill_names() {
     let v = serde_json::json!({"results": [{"id": "1", "content": "x", "labels": ["Health"]}, {"id": "2", "content": "y", "labels": ["school"]}]});
@@ -135,12 +135,13 @@ BEGIN:VEVENT\r\nDTSTART;TZID=Asia/Manila:20200101T080000\r\nDTEND;TZID=Asia/Mani
     let j = |s: &str| serde_json::from_str::<Vec<serde_json::Value>>(s).unwrap();
     let p = j(r#"[{"id":"b","name":"School","child_order":2},{"id":"a","name":"📥 Inbox","child_order":9,"inbox_project":true},{"id":"c","name":"Gaming","child_order":1},{"id":"z","name":"Old","is_archived":true}]"#);
     let t = j(r#"[{"id":"1","content":"Essay","project_id":"b"},{"id":"2","content":"Outline","project_id":"b","parent_id":"1"},{"id":"3","content":"Doctor","project_id":"a","labels":["health"]},{"id":"4","content":"Forms","project_id":"a","parent_id":"3"},{"id":"5","content":"Lost","project_id":"q"}]"#);
-    let (t, lists) = net::parse_todoist(&t, &p);
+    let (t, projects) = net::parse_todoist(&t, &p);
+    let lists: Vec<String> = projects.iter().map(|p| p.1.clone()).collect(); assert_eq!(projects[1].0, "c");
     assert_eq!(lists, ["Inbox", "Gaming", "School"]);
     assert_eq!(t.iter().map(|t| (t.list.as_str(), t.parent.as_str(), t.private)).collect::<Vec<_>>(), [("School", "", false), ("School", "Essay", false), ("Inbox", "", true), ("Inbox", "Doctor", true), ("Todoist", "", false)]);
     let mut v = task("From the vault", Some("2026-12-20"), false, false); v.list = "school".into();
     let mut w = task("Other", None, false, false); w.list = "Career".into();
-    let (g, _) = merge(&[v, w], &t, d("2026-12-25"), false);
+    let (g, _, _) = merge(&[v, w], &t, d("2026-12-25"), false, &[]);
     let show = |by| board(&g, by, &lists).into_iter().map(|c| (c.0, c.1.len())).collect::<Vec<_>>();
     let w = |v: &[(&str, usize)]| v.iter().map(|x| (x.0.to_string(), x.1)).collect::<Vec<_>>();
     assert_eq!(show(0), w(&[("Inbox", 0), ("Gaming", 0), ("School", 3), ("Todoist", 1), ("Career", 1)]).tap_sorted(&show(0)));
@@ -161,4 +162,32 @@ impl Tap for Vec<(String, usize)> { fn tap_sorted(mut self, like: &Self) -> Self
     assert_eq!(weeks(t, true, 3), (d("2026-11-29"), 5)); assert_eq!(weeks_title(d("2026-11-29"), 5, t, true), "December 2026");
     assert_eq!(weeks(d("2027-01-31"), true, 3), (d("2026-12-27"), 6)); assert_eq!(weeks(d("2026-02-10"), true, 3), (d("2026-02-01"), 4));
     assert!(found("jap 9", &["Japanese", "9 AM"]) && !found("jap x", &["Japanese"]) && found("", &["a"]));
+}
+
+#[test] fn routine_blocks_are_told_from_events() {
+    for yes in ["Up at 6\n\n[Term routine] Part of the weekly routine", "[Holiday routine]", "Part of my daily routine"] { assert!(says_routine(yes), "{yes}"); }
+    for no in ["Mode: F2F", "Talk about my routine [notes]", "[a very long remark in brackets that happens to have routine in it]", ""] { assert!(!says_routine(no), "{no}"); }
+    let ev = |title: &str, day: u32, h: u32, all_day| { let start = d("2026-12-01").and_hms_opt(h, 0, 0).unwrap() + chrono::Duration::days(day as i64); Item { title: title.into(), start, end: start + chrono::Duration::hours(1), all_day, detail: String::new(), kind: kind_of(title, ""), source: String::new(), routine: false } };
+    let mut v: Vec<Item> = (0..4).map(|n| ev("Treadmill", n * 2, 10, false)).chain((0..6).map(|n| ev("Networks class", n * 3, 9, false))).chain((0..5).map(|n| ev("Trip", n, 0, true))).collect();
+    v.push(ev("Sleep", 0, 23, false)); v.push(ev("Movie", 0, 19, false));
+    mark_routine(&mut v);
+    let mut on: Vec<&str> = v.iter().filter(|i| i.routine).map(|i| i.title.as_str()).collect(); on.dedup();
+    assert_eq!(on, ["Treadmill", "Sleep"], "a class on every third day and a trip are events");
+}
+#[test] fn a_ticked_task_keeps_its_vault_note_away() {
+    let v = [task("Print the form for the trip", Some("2027-01-06"), false, false)];
+    let key = ticked_key(&v[0]); assert_eq!(key, "n.md|2027-01-06");
+    let m = |v: &[vault::Task], t: &[vault::Task], k: &[String]| { let (g, _, n) = merge(v, t, d("2026-12-25"), false, k); (g.iter().map(|g| g.1.len()).sum::<usize>(), n) };
+    assert_eq!(m(&v, &[], &[key.clone()]), (0, 1)); assert_eq!(m(&v, &[], &[]), (1, 0));
+    let td = [task("Print the form for the trip", Some("2027-01-06"), true, false)];
+    assert_eq!(m(&v, &td, &[key.clone()]), (1, 0), "open again in Todoist, so it shows");
+    let mut later = v.clone(); later[0].due = Some(d("2027-02-06")); assert_eq!(m(&later, &[], &[key]), (1, 0));
+}
+#[test] fn todoist_times_and_ids() {
+    std::env::set_var("TZ", "Asia/Manila");
+    let v = serde_json::json!([{"id":"6a","content":"Jan 4: x","project_id":"p1","priority":4,"due":{"date":"2027-01-04T23:30:00Z","is_recurring":true,"string":"every day"}},{"id":"../x","content":"y","due":{"date":"2027-01-05T09:00:00"}}]);
+    let t = net::parse_todoist(v.as_array().unwrap(), &[]).0;
+    let l = t[0].live.as_ref().unwrap();
+    assert_eq!((t[0].due, l.time.unwrap().to_string().as_str(), l.fixed, l.repeats.as_str(), l.rank, l.content.as_str()), (Some(d("2027-01-05")), "07:30:00", true, "every day", 4, "Jan 4: x"));
+    assert!(t[1].live.is_none(), "an id that could change the address is dropped");
 }

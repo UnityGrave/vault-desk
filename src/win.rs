@@ -8,7 +8,7 @@ pub use other::*;
 mod os {
     use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use slint::winit_030::{winit, WinitWindowAccessor};
-    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
+    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering::Relaxed};
     use windows_sys::Win32::Foundation::*;
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
     use windows_sys::Win32::System::Registry::*;
@@ -18,62 +18,179 @@ mod os {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
     fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
-    /// The widget and the panel beside it.
-    static MINE: [AtomicIsize; 2] = [const { AtomicIsize::new(0) }; 2];
+    /// The widget, the panel beside it and the dashboard, when that sits on the desktop too.
+    static MINE: [AtomicIsize; 3] = [const { AtomicIsize::new(0) }; 3];
+    /// Which of them was opened last. It stands above the other two.
+    static LAST: AtomicUsize = AtomicUsize::new(0);
+    /// The widget lives on the desktop, behind every other window.
     static ON_DESKTOP: AtomicBool = AtomicBool::new(false);
-    /// True while the desktop itself is in front, such as after Win+D.
-    static DESKTOP_UP: AtomicBool = AtomicBool::new(false);
+    /// The panel is open and in use, so both windows stand in front until another app is picked.
+    static IN_FRONT: AtomicBool = AtomicBool::new(false);
+    /// True while this app itself moves a window up or down.
+    static OURS: AtomicBool = AtomicBool::new(false);
+    /// Quick looks that are left, and the time between two looks.
+    static LOOKS: AtomicIsize = AtomicIsize::new(0);
+    static PACE: AtomicUsize = AtomicUsize::new(0);
+    /// The window that was in front at the last look.
+    static FRONT: AtomicIsize = AtomicIsize::new(0);
+    /// A window nobody sees, at the very bottom. When the desktop stands above it, Show desktop is on.
+    static FLOOR: AtomicIsize = AtomicIsize::new(0);
+    static HOST: AtomicIsize = AtomicIsize::new(0);
+    const STILL: SET_WINDOW_POS_FLAGS = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
 
     fn hwnd(w: &slint::Window) -> Option<HWND> {
         w.with_winit_window(|w: &winit::window::Window| match w.window_handle().ok()?.as_raw() { RawWindowHandle::Win32(h) => Some(h.hwnd.get() as HWND), _ => None }).flatten()
     }
+    fn mine(h: HWND) -> bool { !h.is_null() && MINE.iter().any(|m| m.load(Relaxed) == h as isize) }
+    fn all() -> impl Iterator<Item = HWND> { let l = LAST.load(Relaxed); (0..3).filter(move |n| *n != l).chain([l]).map(|n| MINE[n].load(Relaxed) as HWND).filter(|h| !h.is_null()) }
 
-    /// Keeps the widget behind every other window, whatever is clicked.
-    unsafe extern "system" fn stay_low(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
-        if msg == WM_WINDOWPOSCHANGING && ON_DESKTOP.load(Relaxed) && !DESKTOP_UP.load(Relaxed) {
-            let p = &mut *(l as *mut WINDOWPOS);
-            p.hwndInsertAfter = HWND_BOTTOM;
-            p.flags &= !SWP_NOZORDER;
+    // SAFETY, for all that follows: window handles are only numbers to Windows. A call with one that is gone fails and changes nothing.
+    // Everything runs on the thread that made the windows.
+
+    /// The window that holds the desktop's icons. A restart of Explorer makes a new one.
+    unsafe fn desktop() -> HWND {
+        let icons = wide("SHELLDLL_DefView");
+        let has = |h: HWND| !h.is_null() && !FindWindowExW(h, std::ptr::null_mut(), icons.as_ptr(), std::ptr::null()).is_null();
+        let old = HOST.load(Relaxed) as HWND;
+        if has(old) { return old; }
+        let (progman, worker) = (FindWindowW(wide("Progman").as_ptr(), std::ptr::null()), wide("WorkerW"));
+        let mut h = progman;
+        if !has(h) {
+            h = std::ptr::null_mut();
+            loop { h = FindWindowExW(std::ptr::null_mut(), h, worker.as_ptr(), std::ptr::null()); if h.is_null() || has(h) { break; } }
+        }
+        let h = if h.is_null() { progman } else { h };
+        HOST.store(h as isize, Relaxed); h
+    }
+    /// The place right above the desktop, wherever that is now: normally the lowest place there is, and after Show desktop
+    /// a high one, because Windows then lifts the desktop over the other windows.
+    unsafe fn above_desktop() -> HWND {
+        let d = desktop();
+        if d.is_null() { return HWND_BOTTOM; }
+        let mut p = GetWindow(d, GW_HWNDPREV);
+        while mine(p) { p = GetWindow(p, GW_HWNDPREV); }
+        if p.is_null() { HWND_TOP } else { p }
+    }
+    unsafe fn sees(h: HWND) -> bool { IsWindowVisible(h) != 0 }
+    /// Whether one of these windows is the first one to be seen above the desktop.
+    unsafe fn in_place() -> bool {
+        let d = desktop();
+        if d.is_null() { return true; }
+        let (mut p, mut left) = (GetWindow(d, GW_HWNDPREV), all().filter(|h| sees(*h)).count());
+        while left > 0 && !p.is_null() { if mine(p) { left -= sees(p) as usize; } else if sees(p) { return false; } p = GetWindow(p, GW_HWNDPREV); }
+        left == 0
+    }
+    unsafe fn desktop_is_up() -> bool {
+        let (floor, mut h) = (FLOOR.load(Relaxed) as HWND, desktop());
+        for _ in 0..5000 { if h.is_null() { return false; } if h == floor { return true; } h = GetWindow(h, GW_HWNDNEXT); }
+        false
+    }
+    /// One of these windows is behind the desktop, where nobody can see it.
+    unsafe fn lost() -> bool {
+        let mut h = desktop();
+        for _ in 0..5000 { if h.is_null() { return false; } if mine(h) && sees(h) { return true; } h = GetWindow(h, GW_HWNDNEXT); }
+        false
+    }
+    /// Puts the windows where they belong.
+    unsafe fn settle() {
+        if !ON_DESKTOP.load(Relaxed) { return; }
+        OURS.store(true, Relaxed);
+        #[cfg(feature = "testkit")] if !in_place() { println!("settle front={} up={} after={:?}", IN_FRONT.load(Relaxed), desktop_is_up(), above_desktop()); }
+        for h in all() {
+            // Show desktop may also shrink windows to the taskbar, where the widget has no button to bring it back.
+            if IsIconic(h) != 0 { ShowWindow(h, SW_SHOWNOACTIVATE); }
+        }
+        if IN_FRONT.load(Relaxed) { for h in all() { SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, STILL); } }
+        else if !in_place() {
+            for h in all() {
+                if GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 { SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, STILL); }
+                SetWindowPos(h, above_desktop(), 0, 0, 0, 0, STILL);
+            }
+            // Never lost behind the desktop, whatever Windows made of that.
+            if !in_place() && desktop_is_up() { for h in all() { SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, STILL); } }
+        }
+        OURS.store(false, Relaxed);
+    }
+    /// Windows moves the desktop a moment after it says so, and says nothing when it goes back down. So the place is looked
+    /// at twice a second, and faster right after a change. A look only asks for the order of a few windows.
+    unsafe fn watch(n: isize) { LOOKS.fetch_max(n, Relaxed); pace(150); }
+    fn pace(ms: u64) {
+        thread_local!(static CLOCK: slint::Timer = slint::Timer::default());
+        if PACE.swap(ms as usize, Relaxed) == ms as usize { return; }
+        CLOCK.with(|c| if ms > 0 { c.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(ms), || unsafe { look() }) } else { c.stop() });
+    }
+    unsafe fn look() {
+        let h = GetForegroundWindow();
+        if !h.is_null() && FRONT.swap(h as isize, Relaxed) != h as isize { came_to_front(h); }
+        if !IN_FRONT.load(Relaxed) || lost() { settle(); }
+        if LOOKS.load(Relaxed) > 0 { LOOKS.fetch_sub(1, Relaxed); } else { pace(if ON_DESKTOP.load(Relaxed) { 500 } else { 0 }); }
+    }
+
+    unsafe extern "system" fn own_rules(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+        let low = ON_DESKTOP.load(Relaxed);
+        match msg {
+            // Whatever is clicked, the widget stays behind the other windows.
+            WM_WINDOWPOSCHANGING if low && !IN_FRONT.load(Relaxed) && !OURS.load(Relaxed) => {
+                let p = &mut *(l as *mut WINDOWPOS);
+                if in_place() { p.flags |= SWP_NOZORDER; } else { p.hwndInsertAfter = above_desktop(); p.flags &= !SWP_NOZORDER; }
+            }
+            // Not in Alt+Tab, and not among the windows that Show desktop puts away.
+            WM_STYLECHANGING => {
+                let s = &mut *(l as *mut STYLESTRUCT);
+                if w as i32 == GWL_STYLE { s.styleNew &= !WS_MINIMIZEBOX; }
+                if w as i32 == GWL_EXSTYLE { s.styleNew |= WS_EX_LAYERED; if low { s.styleNew = (s.styleNew | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW; } }
+            }
+            WM_SYSCOMMAND if w as u32 & 0xfff0 == SC_MINIMIZE => return 0,
+            _ => {}
         }
         DefSubclassProc(h, msg, w, l)
     }
-    /// Win+D lifts the desktop above every window. The widget and its panel follow it up, then go back down.
-    unsafe extern "system" fn front_changed(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
-        if MINE.iter().any(|m| m.load(Relaxed) == h as isize) || !ON_DESKTOP.load(Relaxed) { return; }
-        let mut b = [0u16; 32];
-        let n = GetClassNameW(h, b.as_mut_ptr(), 32).max(0) as usize;
-        let up = matches!(String::from_utf16_lossy(&b[..n]).as_str(), "Progman" | "WorkerW");
-        if up == DESKTOP_UP.swap(up, Relaxed) { return; }
-        let f = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-        for me in MINE.iter().map(|m| m.load(Relaxed) as HWND).filter(|m| !m.is_null()) {
-            SetWindowPos(me, if up { HWND_TOPMOST } else { HWND_NOTOPMOST }, 0, 0, 0, 0, f);
-            if !up { SetWindowPos(me, HWND_BOTTOM, 0, 0, 0, 0, f); }
-        }
+    /// Another window came to the front.
+    unsafe extern "system" fn front_changed(_: HWINEVENTHOOK, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) { FRONT.store(h as isize, Relaxed); came_to_front(h); }
+    unsafe fn came_to_front(h: HWND) {
+        if !ON_DESKTOP.load(Relaxed) { return; }
+        if mine(h) { if !MINE[1].load(Relaxed).eq(&0) && !IN_FRONT.swap(true, Relaxed) { settle(); } return; }
+        let mut pid = 0; GetWindowThreadProcessId(h, &mut pid);
+        if pid == GetCurrentProcessId() { return; }
+        let mut b = [0u16; 64];
+        let n = GetClassNameW(h, b.as_mut_ptr(), 64).max(0) as usize;
+        // The taskbar, the tray, Start, search, Alt+Tab and their menus come and go over everything.
+        const PASSING: [&str; 10] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland", "XamlExplorerHostIslandWindow", "Windows.UI.Core.CoreWindow", "MultitaskingViewFrame", "ForegroundStaging", "#32768", "Xaml_WindowedPopupClass"];
+        #[cfg(feature = "testkit")] println!("front {}", String::from_utf16_lossy(&b[..n]));
+        if !PASSING.contains(&String::from_utf16_lossy(&b[..n]).as_str()) { IN_FRONT.store(false, Relaxed); }
+        settle(); watch(10);
     }
 
-    pub fn forget_panel() { MINE[1].store(0, Relaxed); }
-    /// `n` is 0 for the widget and 1 for its panel.
-    pub fn style_widget(w: &slint::Window, n: usize, place: i32, opacity: i32) {
-        let Some(h) = hwnd(w) else { return };
-        // SAFETY: `h` is this process's own live window, and the calls run on the thread that made it.
+    /// The panel is open: it stands in front of the other apps, and the widget with it. `false` sends both back to the desktop.
+    pub fn opened(n: usize) { LAST.store(n, Relaxed); in_front(true); }
+    pub fn in_front(on: bool) { IN_FRONT.store(on, Relaxed); unsafe { settle(); watch(4); } }
+    /// The window closes. When neither the panel nor the dashboard is left, the widget goes back down.
+    pub fn forget(n: usize) { MINE[n].store(0, Relaxed); if MINE[1].load(Relaxed) == 0 && MINE[2].load(Relaxed) == 0 { in_front(false); } }
+    /// A look now and then, in case Windows moved the desktop without a word.
+    pub fn check_place() { unsafe { if !IN_FRONT.load(Relaxed) || lost() { settle(); } } }
+    /// `n` is 0 for the widget, 1 for its panel and 2 for the dashboard. Says whether the window was there yet.
+    pub fn style_widget(w: &slint::Window, n: usize, place: i32, opacity: i32) -> bool {
+        let Some(h) = hwnd(w) else { return false };
         unsafe {
+            ON_DESKTOP.store(place == 0, Relaxed);
             if MINE[n].swap(h as isize, Relaxed) != h as isize {
-                SetWindowSubclass(h, Some(stay_low), 1, 0);
-                if n == 0 { SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, std::ptr::null_mut(), Some(front_changed), 0, 0, WINEVENT_OUTOFCONTEXT); }
+                SetWindowSubclass(h, Some(own_rules), 1, 0);
+                if FLOOR.load(Relaxed) == 0 {
+                    SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, std::ptr::null_mut(), Some(front_changed), 0, 0, WINEVENT_OUTOFCONTEXT);
+                    let f = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wide("STATIC").as_ptr(), wide("Vault Desk floor").as_ptr(), WS_POPUP | WS_DISABLED, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null());
+                    SetWindowPos(f, HWND_BOTTOM, 0, 0, 0, 0, STILL); FLOOR.store(f as isize, Relaxed);
+                }
                 let round: u32 = 2; // Windows 11 rounds the corners itself; Windows 10 ignores this
                 DwmSetWindowAttribute(h, 33, &round as *const u32 as *const _, 4);
             }
-            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-            SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED as isize);
+            // Setting the styles again lets the rules above look at them.
+            SetWindowLongPtrW(h, GWL_STYLE, GetWindowLongPtrW(h, GWL_STYLE));
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+            SetWindowLongPtrW(h, GWL_EXSTYLE, (if place == 0 { ex } else { ex & !WS_EX_TOOLWINDOW }) as isize);
             SetLayeredWindowAttributes(h, 0, (opacity.clamp(40, 100) * 255 / 100) as u8, LWA_ALPHA);
-            ON_DESKTOP.store(place == 0, Relaxed);
-            let f = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-            // After Win+D the desktop covers everything that isn't on top, so a change made then keeps the window up.
-            if place == 0 && DESKTOP_UP.load(Relaxed) { SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, f); return; }
-            if place != 0 { DESKTOP_UP.store(false, Relaxed); }
-            if place != 2 { SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, f); }
-            if place == 0 { SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, f); }
+            match place { 0 => { settle(); watch(6); } 1 => { SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, STILL); } _ => { SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, STILL); } }
         }
+        true
     }
     pub fn to_front(w: &slint::Window) { if let Some(h) = hwnd(w) { unsafe { if IsIconic(h) != 0 { ShowWindow(h, SW_RESTORE); } SetForegroundWindow(h); } } }
 
@@ -143,8 +260,11 @@ mod os {
 
 #[cfg(not(windows))]
 mod other {
-    pub fn style_widget(_: &slint::Window, _: usize, _: i32, _: i32) {}
-    pub fn forget_panel() {}
+    pub fn style_widget(_: &slint::Window, _: usize, _: i32, _: i32) -> bool { true }
+    pub fn forget(_: usize) {}
+    pub fn opened(_: usize) {}
+    pub fn in_front(_: bool) {}
+    pub fn check_place() {}
     pub fn area_of(w: &slint::Window) -> Option<(i32, i32, i32, i32)> {
         use slint::winit_030::{winit, WinitWindowAccessor};
         w.with_winit_window(|w: &winit::window::Window| w.current_monitor().map(|m| { let (p, z) = (m.position(), m.size()); (p.x, p.y, p.x + z.width as i32, p.y + z.height as i32) })).flatten()
