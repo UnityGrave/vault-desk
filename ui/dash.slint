@@ -251,6 +251,7 @@ component NotePage inherits HorizontalLayout {
                 IconButton { name: "Back"; size: 36px; icon: Art.back; clicked => { if (Data.can-go-back) { Act.back(); } else { Act.close-note(); } } }
                 IconButton { name: "Close the note"; size: 36px; icon: Art.home; clicked => { Act.close-note(); } }
                 Label { text: "  " + Data.note-path; font-size: 14px; color: Theme.soft; overflow: elide; horizontal-stretch: 1; }
+                TextButton { text: Data.note-pinned ? "Remove from shortcuts" : "Keep in shortcuts"; clicked => { Act.pin-note(); } }
                 TextButton { text: "Open in Obsidian"; clicked => { Act.open-in-obsidian(); } }
                 Rectangle { width: 6px; }
             }
@@ -365,7 +366,7 @@ component SettingsPage inherits HorizontalLayout {
 component VaultPage inherits VerticalLayout {
     alignment: center; spacing: 14px; padding-left: 120px; padding-right: 120px;
     Heading { text: "Where is your vault?"; font-size: 30px; }
-    Label { text: "Paste the path of the MyVault folder, such as C:\\Users\\you\\OneDrive\\MyVault. In File Explorer, right-click the folder and choose Copy as path."; font-size: 16px; wrap: word-wrap; }
+    Label { text: "Paste the path of your vault's folder, such as C:\\Users\\you\\OneDrive\\MyVault. In File Explorer, right-click the folder and choose Copy as path."; font-size: 16px; wrap: word-wrap; }
     HorizontalLayout { spacing: 10px; p := LineEdit { placeholder-text: "Folder"; height: 38px; font-size: 15px; accepted(t) => { Act.set-vault(t); } } TextButton { text: "Open vault"; strong: true; height: 38px; clicked => { Act.set-vault(p.text); } } }
     Label { text: Data.vault-error; color: Theme.late; wrap: word-wrap; }
 }

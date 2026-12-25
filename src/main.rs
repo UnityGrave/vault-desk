@@ -46,14 +46,8 @@ fn icon(data: &'static [u8]) -> Image {
 fn kind_icon(k: Kind) -> Image { icon(KIND_ICONS[k as usize]) }
 
 // ---------- state ----------
-type Shortcut = (&'static str, &'static str, &'static [u8]);
-/// Topic, its folder in the vault, and the notes to keep at hand.
-const SHELF: [(&str, &str, &[Shortcut]); 4] = [
-    ("School", "academic", &[("Plan", "academic/plan.md", svg!("flag")), ("Projects", "academic/projects-index.md", svg!("folder-kanban"))]),
-    ("Career", "career", &[("Career hub", "career/_index.md", svg!("briefcase"))]),
-    ("Japanese", "japanese", &[("Japanese hub", "japanese/_index.md", svg!("languages"))]),
-    ("Vault", "wiki", &[("Wiki index", "wiki/_index.md", svg!("library"))]),
-];
+/// A topic on the dashboard and its folder in the vault.
+const SHELF: [(&str, &str); 4] = [("School", "academic"), ("Career", "career"), ("Japanese", "japanese"), ("Vault", "wiki")];
 const LOG_WEEKS: i64 = 24;
 /// The pill for late tasks.
 const LATE: usize = 1;
@@ -270,8 +264,8 @@ impl App {
         // notes
         if let Some(root) = &self.root { if self.m.shelf.row_count() == 0 {
             let mut n = 0;
-            sync(&self.m.shelf, SHELF.iter().filter_map(|(name, _, list)| {
-                let l: Vec<NoteRow> = list.iter().filter(|x| root.join(x.1).is_file()).map(|x| { n += 1; NoteRow { title: s(x.0), path: s(x.1), icon: icon(x.2), right: s(n.to_string()), ..Default::default() } }).collect();
+            sync(&self.m.shelf, SHELF.iter().filter_map(|(name, dir)| {
+                let l: Vec<NoteRow> = vault::shortcuts(&self.notes, &self.cfg.pins, dir, *dir == "wiki", self.cfg.private).into_iter().filter(|x| root.join(&x.0).is_file()).map(|(p, why)| { n += 1; NoteRow { title: s(match vault::pretty(p.rsplit('/').next().unwrap_or(&p)) { t if t == "Index" => format!("{name} index"), t => t }), icon: icon(match why { vault::Why::Pinned => svg!("pin"), vault::Why::Plan => svg!("flag"), vault::Why::Index => svg!("library"), vault::Why::Newest => svg!("file-text") }), right: s(if n < 10 { n.to_string() } else { String::new() }), path: s(p), ..Default::default() } }).collect();
                 (!l.is_empty()).then(|| Topic { name: s(*name), notes: ModelRc::new(VecModel::from(l)) })
             }).collect());
         } }
@@ -320,7 +314,7 @@ impl App {
             if let Some(x) = scene::scene(self.cfg.scene, self.cfg.hue, $w.global::<Theme>().get_dark(), $small) { let a = $w.global::<Art>(); a.set_scene(x.ground); a.set_sky(x.sky); a.set_top(x.top); a.set_bottom(x.bottom); }
             g.set_date(s(today.format("%a, %b %-d").to_string())); g.set_day(s(today.format("%-d").to_string())); g.set_month(s(today.format("%b").to_string())); g.set_late_line(s(&late_line)); g.set_topic_name(s(&self.topic)); g.set_topic_line(s(&self.topic_line)); g.set_count(s(&big)); g.set_count_line(s(&big_line)); g.set_under_line(s(&under_line)); g.set_clock(s(&when)); g.set_now(head_now.clone()); g.set_needle((pos(t) * 1440.0).round() / 1440.0);
             g.set_opts(opts.clone()); g.set_problem(s(trouble.join(" "))); g.set_page(page); g.set_source_line(s(&source));
-            g.set_note_path(s(&self.note_path)); g.set_can_go_back(self.trail.len() > 1); g.set_search_line(s(&self.search_line));
+            g.set_note_path(s(&self.note_path)); g.set_note_pinned(self.cfg.pins.contains(&self.note_path)); g.set_can_go_back(self.trail.len() > 1); g.set_search_line(s(&self.search_line));
             g.set_vault(s(self.root.as_ref().map_or(String::new(), |r| r.display().to_string()))); g.set_vault_error(s(&self.vault_err));
             g.set_calendar_error(s(&self.cal_err)); g.set_todoist_error(s(&self.todoist_err));
             g.set_calendar_line(s("Or one calendar without a client file: in Google Calendar on the web, open Settings, pick the calendar, then Integrate calendar, and copy the Secret address in iCal format. Anyone who has that address can read the calendar, so paste it only here."));
@@ -510,7 +504,7 @@ impl App {
         self.note_path = path.into(); self.page = 1; self.draw();
     }
     fn fill_topic(&mut self, name: &str) {
-        let Some((_, dir, _)) = SHELF.iter().find(|x| x.0 == name) else { return };
+        let Some((_, dir)) = SHELF.iter().find(|x| x.0 == name) else { return };
         let start = format!("{dir}/");
         let mut l: Vec<&vault::Note> = self.notes.iter().filter(|n| n.path.starts_with(&start) && (self.cfg.private || !n.private)).collect();
         l.sort_by_key(|n| std::cmp::Reverse(n.modified));
@@ -650,6 +644,7 @@ macro_rules! bind { ($w:expr, $app:expr) => {{
         win::open(&format!("obsidian://open?vault={}&file={}", enc(&r.file_name().unwrap_or_default().to_string_lossy()), enc(a.note_path.trim_end_matches(".md"))));
     }); });
     g.on_back(|| { with(|a| if a.trail.len() > 1 { let p = a.trail[a.trail.len() - 2].clone(); a.open(&p, true); }); });
+    g.on_pin_note(|| { with(|a| { let p = a.note_path.clone(); if a.cfg.pins.contains(&p) { a.cfg.pins.retain(|x| *x != p); } else { a.cfg.pins.push(p); } a.cfg.save(); a.m.shelf.set_vec(vec![]); a.draw(); }); });
     g.on_close_note(|| { with(|a| { a.page = 0; a.trail.clear(); a.draw(); }); });
     g.on_pick_day(|i| { with(|a| { a.pick = i as i64; a.draw(); }); });
     g.on_pick_pill(|i| { with(|a| { a.pill = i as usize; a.draw(); }); });

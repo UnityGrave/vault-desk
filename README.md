@@ -1,10 +1,25 @@
 # Vault Desk
 
-A small Windows app over an Obsidian vault: an agenda widget for the desktop and a full dashboard. It never changes a note or a calendar event. Tasks in Todoist can be ticked off, added and edited in it.
+A small, fast Windows app for an Obsidian vault: an agenda widget that sits on the desktop, with a calendar, a task board and a dashboard that open beside it. Written in Rust.
+
+It never changes a note or a calendar event. Tasks in Todoist can be ticked off, added and edited in it.
+
+![The widget on the right and the dashboard beside it: the day as a line, tasks, shortcuts, notes and a daily log](pictures/dashboard.png)
+
+| | |
+|---|---|
+| **See the day** | What is on now, what comes next, and what is due |
+| **Plan ahead** | A calendar across the screen, with or without your routine |
+| **Get things done** | Tick off, add and edit Todoist tasks, with an undo |
+| **Read your notes** | Search, shortcuts, and a reader that shows what links where |
+
+Everything in these pictures is made up.
+
+**On this page:** [Run it](#run-it), [the widget](#the-widget), [tasks](#tasks-in-todoist), [calendar](#calendar), [dashboard](#dashboard), [looks](#looks-and-settings), [connecting accounts](#connect-google-and-todoist-optional), [building](#build-it), [credits](#credits)
 
 ## Run it
 
-If an older Vault Desk is running, quit it from its tray icon first. Your settings stay.
+There is no download here yet, so [build it](#build-it) first. If an older Vault Desk is running, quit it from its tray icon. Your settings stay.
 
 1. Put `VaultDesk.exe` in a folder of its own, such as `C:\Apps\VaultDesk`. It needs no installer and no admin rights.
 2. Double-click it. Windows doesn't know who made it, because it isn't signed, so it shows "Windows protected your PC". Choose **More info**, then **Run anyway**.
@@ -12,9 +27,13 @@ If an older Vault Desk is running, quit it from its tray icon first. Your settin
 
 If Smart App Control is on in Windows 11, it blocks unsigned apps, and Microsoft gives no way to allow just one. Check it in Windows Security, under App & browser control. Leave it on if it is on: the way around it is a signed copy of the app.
 
-## The widget's buttons
+## The widget
 
-They work like the ones in Agenda Widget.
+<img src="pictures/widget.png" width="300" align="right" alt="The widget: what is on now, the to-do list, and the agenda for today and tomorrow">
+
+The top card shows what is on now and what comes next. Under it are your tasks and the agenda. The arrows fold a part away.
+
+The buttons work like the ones in Agenda Widget:
 
 | Button | Left click | Wheel click | Right click |
 |---|---|---|---|
@@ -35,36 +54,56 @@ Moved the widget? Right click the lock, or choose **Put it back** in Settings or
 
 **Tray menu:** a check mark shows what is on: Show the widget, Lock the widget, Todoist tasks only, and Start with Windows. Put the .exe in its own folder before you switch on Start with Windows.
 
+<br clear="right">
+
 ## Tasks in Todoist
+
+![The task board, one column for each Todoist project, with one task open](pictures/tasks.png)
 
 A task with a circle is in Todoist. A task without one is only in your vault or in Google Tasks, and the app can only read it.
 
 - **Tick the circle** to complete it. **Undo** shows for 10 seconds. A repeating task moves to its next date instead, as in Todoist.
+
+  <img src="pictures/undo.png" width="460" alt="A message that says the task is completed, with an Undo button">
+
 - **Click the task** for **Edit** and **Add subtask**. Edit changes the title, details, date, priority and project.
+  <img src="pictures/edit.png" width="330" alt="The edit form: title, details, date, priority and project">
+
 - **Add task** and the plus signs make a new one. You can type "Buy milk tomorrow #Shopping p1" in the title.
 - **Todoist only**, on the task board and in Settings, leaves out the tasks from your vault and Google Tasks in every window.
 - If a title opens with its date, such as "Jan 4: Buy it", that date changes along with the real one.
 
 Ticking off a task that is also a note in your vault leaves the note as it is. The app then hides that note and says how many still say open. It has no delete: do that in Todoist.
 
-## Calendar views
+## Calendar
+
+![Three weeks of the calendar with the routine blocks left out](pictures/calendar.png)
 
 **All** shows everything. **No routine** leaves out the blocks of your usual day. **Events** shows only events, and **Tasks** only what's due. A block counts as routine when its description says so, as in "[Holiday routine]", when it has the same title on four days within a week, or when it is sleep.
 
-## Keys
+## Dashboard
 
-Ctrl+K searches and Enter opens the first match. Alt+1 to Alt+8 open the shortcuts. Esc goes back to the day. F5 refreshes. Hold Shift and drag the widget's top bar to move it while it's locked.
-
-## What's in it
+![A note open in the dashboard, with the notes it links to and the ones that link to it](pictures/note.png)
 
 - **Top line:** what's left today, not counting care and sleep. The red count opens the late tasks.
 - **Day line:** the whole day to scale. The wave ends at now.
 - **Tasks:** pills filter the list. Tasks that are over a month late stay folded under Late.
-- **Shortcuts:** click a topic, such as School, to see its notes, newest first.
+- **Shortcuts:** each topic shows its plan or index and its newest notes. Click the topic to see all of them. In a note, **Keep in shortcuts** pins it there. The topics are the folders `academic`, `career`, `japanese` and `wiki`.
 - **Reading a note:** the notes it links to and the ones that link to it stand beside it.
-- **Settings:** four colors, light or dark, a drawn background (night train, lake, city or plain), and where the widget sits.
 
-To remove it: turn off **Start with Windows** and disconnect the accounts in Settings, quit from the tray icon, then delete the .exe and `%APPDATA%\VaultDesk`.
+## Keys
+
+Ctrl+K searches and Enter opens the first match. Alt+1 to Alt+9 open the shortcuts. Esc goes back to the day. F5 refreshes. Hold Shift and drag the widget's top bar to move it while it's locked.
+
+## Looks and settings
+
+Four colors, light or dark, and a drawn background: night train, lake, city or plain.
+
+![Four looks: teal and light over a lake, red over a city at night, amber and light over a lake, purple and plain](pictures/looks.png)
+
+![The settings page](pictures/settings.png)
+
+To remove the app: turn off **Start with Windows** and disconnect the accounts in Settings, quit from the tray icon, then delete the .exe and `%APPDATA%\VaultDesk`.
 
 ## Connect Google and Todoist (optional)
 
@@ -105,6 +144,31 @@ Files that OneDrive keeps online only are skipped, not downloaded.
 
 On Windows: install Rust, then `cargo build --release`. On Linux, for Windows: add the target `x86_64-pc-windows-gnu` and `mingw-w64`, then `cargo build --release --target x86_64-pc-windows-gnu`. Checks: `cargo test --features testkit`.
 
-## Licences
+## Credits
 
-The source is GPL-3.0, because it uses Slint under that licence. Icons are from Lucide (ISC) and the font is Google Sans Flex (OFL). Both licences are in `ui/`.
+Idea, design direction and testing by [UnityGrave](https://github.com/UnityGrave). The code was written with Claude.
+
+**What it learned from**
+
+- [Agenda Widget](https://afaustov.app/agenda-widget/) by afaustov: the model for the widget, its buttons, and the calendar and task board that open beside it. Vault Desk was written from scratch. It uses none of Agenda Widget's code and isn't connected to it. If you want the finished product, get that one.
+- [Hearth](https://github.com/ondreu/Hearth) by ondreu (MIT): the look, with its rounded cards, soft colors and drawn scenery. The scenes here are our own drawings, made in the spirit of its harbour town.
+- [Material 3](https://m3.material.io/) by Google: color roles and shapes.
+- [Still Today](https://github.com/OyangDer/still-today), [Calm Calendar](https://github.com/Guck111/calm-calendar) and [Pickets](https://github.com/chrisdfennell/Pickets): their public notes on how windows behave after Show desktop. No code was copied.
+
+**What it works with**
+
+- [Obsidian](https://obsidian.md/), and task notes in the format of [TaskNotes](https://github.com/callumalpass/tasknotes) by callumalpass
+- [Todoist](https://www.todoist.com/) and Google Calendar and Tasks
+
+Vault Desk isn't made or endorsed by any of them. Their names belong to their owners.
+
+**What it is built with**
+
+- [Slint](https://slint.dev/) for the windows (GPL-3.0)
+- [Lucide](https://lucide.dev/) icons (ISC)
+- [Google Sans Flex](https://github.com/googlefonts/googlesans-flex) font (OFL 1.1)
+- Rust libraries: [chrono](https://crates.io/crates/chrono), [chrono-tz](https://crates.io/crates/chrono-tz), [rrule](https://crates.io/crates/rrule), [serde](https://crates.io/crates/serde), [ureq](https://crates.io/crates/ureq), [ring](https://crates.io/crates/ring), [windows-sys](https://crates.io/crates/windows-sys) and [winresource](https://crates.io/crates/winresource)
+
+## Licence
+
+GPL-3.0, because it uses Slint under that licence. The full text is in `LICENSE`. The licences of the icons and the font are in `ui/icons/` and `ui/fonts/`.

@@ -191,3 +191,15 @@ impl Tap for Vec<(String, usize)> { fn tap_sorted(mut self, like: &Self) -> Self
     assert_eq!((t[0].due, l.time.unwrap().to_string().as_str(), l.fixed, l.repeats.as_str(), l.rank, l.content.as_str()), (Some(d("2027-01-05")), "07:30:00", true, "every day", 4, "Jan 4: x"));
     assert!(t[1].live.is_none(), "an id that could change the address is dropped");
 }
+
+#[test] fn shortcuts_pick_themselves() {
+    use vault::{Note, Why};
+    let at = |n| Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(n));
+    let n = |p: &str, m| Note { path: p.into(), name: String::new(), modified: at(m), private: vault::is_private(p) };
+    let v = [n("academic/new.md", 9), n("academic/old.md", 1), n("academic/study-plan.md", 2), n("academic/health/x.md", 20), n("career/_index.md", 1), n("games/a.md", 5)];
+    let got = |pins: &[&str], dir, rest| vault::shortcuts(&v, &pins.iter().map(|p| p.to_string()).collect::<Vec<_>>(), dir, rest, false);
+    assert_eq!(got(&[], "academic", false), [("academic/study-plan.md".into(), Why::Plan), ("academic/new.md".into(), Why::Newest)], "private notes stay out");
+    assert_eq!(got(&["academic/old.md"], "academic", false)[0], ("academic/old.md".into(), Why::Pinned));
+    assert_eq!(got(&["games/a.md"], "wiki", true), [("games/a.md".into(), Why::Pinned)], "a pin from any other folder has a place");
+    assert_eq!(got(&["games/a.md"], "career", false), [("career/_index.md".into(), Why::Index)]);
+}

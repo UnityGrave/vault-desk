@@ -1,7 +1,7 @@
 """Draws the three background scenes. Colors are written as @name and filled in by the app."""
 import math, random
 W,H=2560,520
-O='/home/user/vault-desk/ui/scenes/'
+O='ui/scenes/'
 def ridge(base,parts,step=16,floor=H):
     return f'M0 {floor}'+''.join(f'L{x} {base-sum(a*math.sin(x/w+s) for a,w,s in parts):.1f}' for x in range(0,W+step,step))+f'V{floor}Z'
 P=lambda d,c,o=1:f'<path d="{d}" fill="{c}"'+(f' opacity="{o}"' if o!=1 else '')+'/>'

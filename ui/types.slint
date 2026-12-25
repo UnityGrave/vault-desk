@@ -74,7 +74,7 @@ export global Data {
     in property <string> source-line;
     in property <string> problem;
     in property <int> page; // 0 day, 1 a note, 2 settings, 3 choose the vault, 4 the notes of one topic
-    in property <string> note-path;
+    in property <string> note-path; in property <bool> note-pinned;
     in property <[Block]> note;
     in property <[NoteRow]> note-links;
     in property <[NoteRow]> note-back;
@@ -115,6 +115,7 @@ export global Act {
     callback open-in-obsidian();
     callback back();
     callback close-note();
+    callback pin-note();
     callback pick-day(int);
     callback pick-pill(int);
     callback fold(string);

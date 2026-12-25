@@ -256,7 +256,7 @@ pub fn pretty(name: &str) -> String {
     let n = name.trim_end_matches(".md").trim_start_matches('_');
     if date_of(n).is_some() && n.len() == 10 { return n.into(); }
     let words: Vec<String> = n.split(['-', '_', ' ']).filter(|w| !w.is_empty()).map(|w| {
-        let known = ["aws", "ai", "api", "cv", "faq", "id", "it", "pc", "pdf", "sql"].contains(&w.to_lowercase().as_str());
+        let known = ["ai", "api", "aws", "ccna", "cv", "dns", "faq", "id", "it", "jlpt", "ojt", "pc", "pdf", "sql"].contains(&w.to_lowercase().as_str());
         // Codes such as S3 and T2 mix letters and digits.
         let code = w.len() <= 8 && w.starts_with(|c: char| c.is_ascii_alphabetic()) && w.ends_with(|c: char| c.is_ascii_digit());
         if known || code { w.to_uppercase() } else { w.into() }
@@ -488,17 +488,44 @@ pub fn plain(s: &str) -> String {
 // ---------- finding the vault ----------
 pub fn looks_like_vault(p: &Path) -> bool { p.is_dir() && (p.join(".obsidian").is_dir() || p.join("TaskNotes").is_dir()) }
 
-/// Obsidian keeps a list of the vaults it has opened; the usual OneDrive places come after it.
+/// Obsidian keeps a list of the vaults it has opened; folders in the usual places come after it.
 pub fn find_vault() -> Option<PathBuf> {
     let mut c: Vec<PathBuf> = vec![];
     if let Some(a) = std::env::var_os("APPDATA") {
         if let Some(v) = fs::read_to_string(Path::new(&a).join("obsidian/obsidian.json")).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) {
-            for x in v["vaults"].as_object().into_iter().flat_map(|o| o.values()) { if let Some(p) = x["path"].as_str() { c.push(p.into()); } }
+            let mut l: Vec<&serde_json::Value> = v["vaults"].as_object().into_iter().flat_map(|o| o.values()).collect();
+            // The one that is open first, then the one opened last.
+            l.sort_by_key(|x| std::cmp::Reverse((x["open"].as_bool().unwrap_or(false), x["ts"].as_i64().unwrap_or(0))));
+            c.extend(l.iter().filter_map(|x| x["path"].as_str()).map(PathBuf::from));
         }
     }
+    if let Some(p) = c.into_iter().find(|p| looks_like_vault(p)) { return Some(p); }
     for k in ["OneDrive", "OneDriveConsumer", "USERPROFILE", "HOME"] {
-        if let Some(b) = std::env::var_os(k) { let b = PathBuf::from(b); c.extend([b.join("MyVault"), b.join("OneDrive").join("MyVault"), b.join("Documents").join("MyVault")]); }
+        let Some(b) = std::env::var_os(k).map(PathBuf::from) else { continue };
+        for at in [b.clone(), b.join("OneDrive"), b.join("Documents")] {
+            let mut l: Vec<PathBuf> = fs::read_dir(&at).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| looks_like_vault(p)).collect();
+            l.sort(); if let Some(p) = l.into_iter().next() { return Some(p); }
+        }
     }
-    c.sort_by_key(|p| !p.ends_with("MyVault")); // stable: keeps the order above otherwise
-    c.into_iter().find(|p| looks_like_vault(p))
+    None
+}
+
+/// Why a note stands in the shortcuts.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Why { Pinned, Plan, Index, Newest }
+/// The notes to keep at hand for one topic: the pinned ones, then two from its folder, plans and lists of notes first.
+/// Pinned notes from any other folder go with the `rest`.
+pub fn shortcuts(notes: &[Note], pins: &[String], dir: &str, rest: bool, private: bool) -> Vec<(String, Why)> {
+    let start = format!("{dir}/");
+    let known = ["academic/", "career/", "japanese/", "wiki/"];
+    let mut out: Vec<(String, Why)> = pins.iter().filter(|p| p.starts_with(&start) || rest && !known.iter().any(|k| p.starts_with(k))).filter(|p| private || !is_private(p)).map(|p| (p.clone(), Why::Pinned)).collect();
+    let mut l: Vec<(Why, &Note)> = notes.iter().filter(|n| n.path.starts_with(&start) && (private || !n.private) && !pins.contains(&n.path)).map(|n| {
+        let f = n.path.rsplit('/').next().unwrap_or("").trim_end_matches(".md");
+        (if f.ends_with("-plan") { Why::Plan } else if f.ends_with("index") { Why::Index } else { Why::Newest }, n)
+    }).collect();
+    l.sort_by_key(|(w, n)| (*w as u8, if *w == Why::Newest { 0 } else { n.path.matches('/').count() }, std::cmp::Reverse(n.modified)));
+    let mut seen = [0; 4];
+    // One plan and one list at most, so there is room for the newest note.
+    out.extend(l.into_iter().filter(|(w, _)| { seen[*w as usize] += 1; *w == Why::Newest || seen[*w as usize] == 1 }).take(2).map(|(w, n)| (n.path.clone(), w)));
+    out
 }
