@@ -183,7 +183,7 @@ impl App {
     pub fn place_dash(&mut self) {
         let (true, Some(d)) = (self.cfg.desk, &self.dash) else { return };
         let w = self.widget.as_ref().filter(|_| self.cfg.widget).map(|w| w.window());
-        let g = match self.cfg.dash_geo.filter(|g| on_screen(g.0, g.1)) {
+        let g = match self.cfg.dash_spot.filter(|g| on_screen(g.0, g.1)) {
             Some(g) => g,
             None => {
                 let Some(area) = w.and_then(win::area_of).or_else(win::work_area) else { return };
@@ -199,9 +199,11 @@ impl App {
     /// Remembers where the dashboard was moved to.
     pub fn note_dash(&mut self) {
         let (true, Some(d)) = (self.cfg.desk, &self.dash) else { return };
+        // A window that is just opening passes through places nobody chose.
+        if self.dash_new.elapsed().as_millis() < 500 { return; }
         let (p, z) = (d.window().position(), d.window().size());
         let g = Some((p.x, p.y, z.width, z.height));
-        if g != self.dash_at && z.width > 0 && p.x > -30000 { self.dash_at = g; self.cfg.dash_geo = g; self.cfg.save(); }
+        if g != self.dash_at && z.width > 0 && p.x > -30000 { self.dash_at = g; self.cfg.dash_spot = g; self.cfg.save(); }
     }
     pub fn close_dash(&mut self) {
         self.note_dash();

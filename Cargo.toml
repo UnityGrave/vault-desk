@@ -1,6 +1,6 @@
 [package]
 name = "vault-desk"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2021"
 description = "A small desktop agenda widget and dashboard that reads an Obsidian vault from disk"
 license = "GPL-3.0-only"

@@ -66,7 +66,7 @@ struct App {
     /// The sign-in that waits for the browser: 1 Google, 2 Todoist
     signing: i32, start_err: String,
     /// The words the hits belong to, the words typed last, and whether Enter was pressed before the hits came.
-    hits_for: String, asked: String, eager: bool, topic: String, topic_line: String, notes_at: std::time::Instant,
+    hits_for: String, asked: String, eager: bool, topic: String, topic_line: String, notes_at: std::time::Instant, dash_new: std::time::Instant,
     pick: i64, pill: usize, page: i32, trail: Vec<String>, note_path: String, search_line: String, vault_err: String, cal_err: String, last_net: StdCell<Option<std::time::SystemTime>>,
 }
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; static NEXT_IS_WIDGET: StdCell<bool> = const { StdCell::new(false) }; }
@@ -356,7 +356,7 @@ impl App {
         let w = self.widget.as_ref().unwrap();
         let _ = w.show();
         w.window().on_winit_window_event({ let mut first = true; move |_, e| {
-            if matches!(e, winit::event::WindowEvent::Moved(_) | winit::event::WindowEvent::Resized(_)) { Timer::single_shot(std::time::Duration::ZERO, || { with(|a| { a.place_panel(); if a.cfg.dash_geo.is_none() { a.place_dash(); } }); }); }
+            if matches!(e, winit::event::WindowEvent::Moved(_) | winit::event::WindowEvent::Resized(_)) { Timer::single_shot(std::time::Duration::ZERO, || { with(|a| { a.place_panel(); if a.cfg.dash_spot.is_none() { a.place_dash(); } }); }); }
             if first && matches!(e, winit::event::WindowEvent::RedrawRequested) { first = false; Timer::single_shot(std::time::Duration::ZERO, || mark("frame")); }
             EventResult::Propagate
         }});
@@ -368,7 +368,7 @@ impl App {
         let Some((x, y, cw, ch)) = self.cfg.home.filter(|h| on_screen(h.0, h.1)).or_else(first_place) else { return };
         let w = self.widget.as_ref().unwrap();
         w.window().set_size(slint::PhysicalSize::new(cw, ch)); w.window().set_position(slint::PhysicalPosition::new(x, y));
-        self.cfg.geo = Some((x, y, cw, ch)); self.cfg.dash_geo = None; self.cfg.save(); self.style(); self.place_panel(); self.place_dash();
+        self.cfg.geo = Some((x, y, cw, ch)); self.cfg.dash_spot = None; self.cfg.save(); self.style(); self.place_panel(); self.place_dash();
     }
     fn win(&self, n: i32) -> Option<&slint::Window> { match n { 2 => self.dash.as_ref().map(|d| d.window()), 1 => self.panel.as_ref().map(|p| p.window()), _ => self.widget.as_ref().map(|w| w.window()) } }
     fn keep_place(&mut self) {
@@ -389,7 +389,7 @@ impl App {
         if self.notes_at.elapsed().as_secs() > 5 && !self.notes.is_empty() { self.load_notes(); }
         let desk = self.cfg.desk;
         // In the same place the dashboard would cover the calendar while its button still says it's open.
-        if desk && self.dash.is_none() && self.panel.is_some() && !self.cfg.dash_geo.zip(self.win(1).map(|w| (w.position(), w.size()))).is_some_and(|(d, (p, z))| d.0 >= p.x + z.width as i32 || p.x >= d.0 + d.2 as i32 || d.1 >= p.y + z.height as i32 || p.y >= d.1 + d.3 as i32) { post(|a| a.close_panel()); }
+        if desk && self.dash.is_none() && self.panel.is_some() && !self.cfg.dash_spot.zip(self.win(1).map(|w| (w.position(), w.size()))).is_some_and(|(d, (p, z))| d.0 >= p.x + z.width as i32 || p.x >= d.0 + d.2 as i32 || d.1 >= p.y + z.height as i32 || p.y >= d.1 + d.3 as i32) { post(|a| a.close_panel()); }
         if desk { win::opened(2); } else { win::in_front(false); }
         if let Some(d) = &self.dash { let _ = d.show(); win::to_front(d.window()); return; }
         NEXT_IS_WIDGET.set(desk);
@@ -402,7 +402,7 @@ impl App {
         d.set_i_refresh(icon(svg!("refresh-cw"))); d.set_i_settings(icon(svg!("settings"))); d.set_i_theme(icon(svg!("sun-moon")));
         // Closing gives the dashboard's memory back. The widget and the tray icon stay.
         d.window().on_close_requested(|| { post(|a| a.close_dash()); slint::CloseRequestResponse::HideWindow });
-        self.dash = Some(d);
+        self.dash = Some(d); self.dash_new = std::time::Instant::now();
         if !self.cfg.dash_open { self.cfg.dash_open = true; self.cfg.save(); }
         self.draw();
         self.place_dash();
@@ -525,11 +525,16 @@ impl App {
         if let Some(h) = self.m.hits.row_data(0) { self.open(&h.path, false); }
     }
     fn set_opt(&mut self, k: &str, v: i32) {
+        if k == "desk" {
+            // Closed before the switch: a window's size and place are never taken for the ones on the desktop.
+            self.close_dash(); self.cfg.desk = v != 0; self.cfg.save();
+            post(|a| { a.show_dash(); a.page = 2; a.draw(); }); return;
+        }
         let c = &mut self.cfg;
         match k {
             "days" => c.days = v.clamp(1, 7), "cutoff" => c.cutoff = v.clamp(0, 8), "past" => c.past = v != 0, "tasks" => c.tasks = v != 0, "private" => c.private = v != 0,
             "opacity" => c.opacity = v.clamp(40, 100), "place" => c.place = v.clamp(0, 2), "locked" => c.locked = v != 0, "theme" => c.theme = v.clamp(0, 2), "hue" => c.hue = v.clamp(0, 3), "month" => { c.month = v != 0; } "board" => c.board = v.clamp(0, 2), "scene" => c.scene = v.clamp(0, 3), "show" => c.show = v.clamp(0, 3), "source" => c.source = v.clamp(0, 1), "ticked" => c.ticked.clear(),
-            "desk" => { c.desk = v != 0; c.save(); self.close_dash(); post(|a| { a.show_dash(); a.page = 2; a.draw(); }); return; } "autostart" => { self.start_err = win::set_autostart(v != 0).err().unwrap_or_default(); #[cfg(windows)] if let Some(t) = &self.tray { t.set_starts(win::autostart()); } } _ => {}
+            "autostart" => { self.start_err = win::set_autostart(v != 0).err().unwrap_or_default(); #[cfg(windows)] if let Some(t) = &self.tray { t.set_starts(win::autostart()); } } _ => {}
         }
         c.save(); self.draw(); self.style();
     }
@@ -717,7 +722,7 @@ fn main() -> Result<(), slint::PlatformError> {
         cfg, root, widget: None, dash: None, tray: None, panel: None, side: Default::default(), dash_at: None, m: Models::default(), tasks: Default::default(), routine: None, problem: String::new(), notes: Default::default(), log: HashMap::new(),
         cals: (0..n).map(|_| ("Reading".into(), vec![], String::new())).collect(), todoist: vec![], projects: vec![], edits: Default::default(), todoist_on: secret::get(Slot::Todoist).is_some() || secret::get(Slot::TodoistSign).is_some(), todoist_err: String::new(),
         google: Default::default(), google_on: secret::get(Slot::Google).is_some(), google_err: String::new(), signing: 0, start_err: String::new(),
-        hits_for: String::new(), asked: String::new(), eager: false, topic: String::new(), topic_line: String::new(), notes_at: std::time::Instant::now(),
+        hits_for: String::new(), asked: String::new(), eager: false, topic: String::new(), topic_line: String::new(), notes_at: std::time::Instant::now(), dash_new: std::time::Instant::now(),
         pick: 0, pill: 0, page: 0, trail: vec![], note_path: String::new(), search_line: String::new(), vault_err: String::new(), cal_err: String::new(), last_net: StdCell::new(None),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));

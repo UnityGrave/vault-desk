@@ -46,12 +46,13 @@ pub struct Config {
     pub desk: bool,
     pub dash_open: bool,
     /// Where the dashboard was put. Without it, it fills the space beside the widget.
-    pub dash_geo: Option<(i32, i32, u32, u32)>,
+    /// (Up to 0.5.1 this was dash_geo, which could hold the size of a normal window, so that one is left alone.)
+    pub dash_spot: Option<(i32, i32, u32, u32)>,
     /// Notes kept in the shortcuts.
     pub pins: Vec<String>,
 }
 impl Default for Config {
-    fn default() -> Self { Config { vault: String::new(), theme: 0, hue: 0, scene: 1, days: 2, cutoff: 6, past: false, tasks: true, private: false, opacity: 96, place: 0, locked: true, widget: true, geo: None, home: None, calendars: 0, cal_on: vec![], cal_off: vec![], folded: vec![], month: false, board: 0, show: 0, source: 0, ticked: vec![], desk: true, dash_open: false, dash_geo: None, pins: vec![] } }
+    fn default() -> Self { Config { vault: String::new(), theme: 0, hue: 0, scene: 1, days: 2, cutoff: 6, past: false, tasks: true, private: false, opacity: 96, place: 0, locked: true, widget: true, geo: None, home: None, calendars: 0, cal_on: vec![], cal_off: vec![], folded: vec![], month: false, board: 0, show: 0, source: 0, ticked: vec![], desk: true, dash_open: false, dash_spot: None, pins: vec![] } }
 }
 impl Config {
     fn tidy(mut self) -> Self { self.theme = self.theme.clamp(0, 2); self.hue = self.hue.clamp(0, 3); self.scene = self.scene.clamp(0, 3); self.days = self.days.clamp(1, 7); self.cutoff = self.cutoff.clamp(0, 8); self.opacity = self.opacity.clamp(40, 100); self.place = self.place.clamp(0, 2); self.calendars = self.calendars.min(9); self.board = self.board.clamp(0, 2); self.show = self.show.clamp(0, 3); self.source = self.source.clamp(0, 1); self }
