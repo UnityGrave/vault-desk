@@ -1,8 +1,8 @@
 import { Palette } from "std-widgets.slint";
-import "fonts/mp400.ttf";
-import "fonts/mp500.ttf";
-import "fonts/mp700.ttf";
-import "fonts/mp800.ttf";
+import "fonts/gs400.ttf";
+import "fonts/gs500.ttf";
+import "fonts/gs700.ttf";
+import "fonts/gs800.ttf";
 
 struct Tones { canvas: color, card: color, item: color, tone: color, accent: color, on-accent: color, second: color, ink: color, soft: color }
 
@@ -14,7 +14,7 @@ export global Theme {
     out property <bool> dark: pref == 2 || (pref == 0 && Palette.color-scheme == ColorScheme.dark);
     /// Text boxes and switches come from the toolkit, so they are told the choice too.
     public function apply() { Palette.color-scheme = pref == 1 ? ColorScheme.light : pref == 2 ? ColorScheme.dark : ColorScheme.unknown; }
-    out property <string> font: "M PLUS 1p";
+    out property <string> font: "Google Sans Flex";
     out property <[color]> swatches: dark ? [#b79cff, #8ee3e4, #ff9f9f, #f5b86c] : [#6440b8, #0a666b, #a0353c, #7d4c00];
     // Each step is a flat, opaque tone: the window, a card on it, a row in the card, the thing that is picked.
     property <[Tones]> set: dark ? [
@@ -130,4 +130,6 @@ export component Tag inherits Rectangle {
     tl := Label { text: root.text; font-size: 13px; font-weight: 700; color: root.late ? (Theme.dark ? #ffdad4 : #7a150d) : root.hot ? Theme.on-accent : Theme.ink; }
 }
 
-export global Art { in property <image> scallop; in property <image> wave; in property <image> search; in property <image> chevron; in property <image> down; in property <image> back; in property <image> home; in property <image> check; }
+export global Art { in property <image> scallop; in property <image> wave; in property <image> search; in property <image> chevron; in property <image> down; in property <image> back; in property <image> home; in property <image> check;
+    // The drawn background: the land, the piece of sky with the moon, and the two colors of the sky
+    in property <image> scene; in property <image> sky; in property <color> top; in property <color> bottom; }

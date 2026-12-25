@@ -2,7 +2,7 @@
 //! Vault Desk: a desktop agenda and a dashboard over an Obsidian vault. It only ever reads the vault.
 #[cfg(test)]
 mod tests;
-mod agenda; mod config; mod ics; mod net; mod secret; mod vault; mod win;
+mod agenda; mod config; mod ics; mod net; mod scene; mod secret; mod vault; mod win;
 
 use agenda::{ago, clock, due_in, due_on, left_today, now_next, on_day, public_title, range, span, Group, Item, Kind};
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime};
@@ -277,7 +277,7 @@ impl App {
         let mut trouble: Vec<String> = [&self.problem, &self.todoist_err].into_iter().filter(|x| !x.is_empty()).cloned().collect();
         trouble.extend(self.cals.iter().map(|c| c.2.clone()).filter(|e| !e.is_empty()));
         trouble.dedup();
-        let opts = Opts { days: self.cfg.days, cutoff: self.cfg.cutoff, past: self.cfg.past, tasks: self.cfg.tasks, private: self.cfg.private, opacity: self.cfg.opacity, place: self.cfg.place, locked: self.cfg.locked, autostart: self.dash.is_some() && win::autostart(), theme: self.cfg.theme, hue: self.cfg.hue };
+        let opts = Opts { days: self.cfg.days, cutoff: self.cfg.cutoff, past: self.cfg.past, tasks: self.cfg.tasks, private: self.cfg.private, opacity: self.cfg.opacity, place: self.cfg.place, locked: self.cfg.locked, autostart: self.dash.is_some() && win::autostart(), theme: self.cfg.theme, hue: self.cfg.hue, scene: self.cfg.scene };
         let (big, big_line) = if self.routine.is_none() && self.cfg.calendars == 0 { (String::new(), "No agenda yet".to_string()) } else { left_today(&self.day(today), t) };
         let due = |f: &dyn Fn(i64) -> bool| groups.iter().flat_map(|g| &g.1).filter(|k| k.due.is_some_and(|d| f((d - today).num_days()))).count();
         let late = due(&|n| n < 0);
@@ -287,9 +287,10 @@ impl App {
 // The day runs past midnight, so 1 AM still belongs to the night of the day before.
         let when = if t.date() == today { format!("{}, {}", today.format("%A"), clock(t)) } else { format!("{} night, {}", today.format("%A"), clock(t)) };
 
-        macro_rules! push { ($w:expr) => {{
+        macro_rules! push { ($w:expr, $small:expr) => {{
             let g = $w.global::<Data>();
             $w.global::<Theme>().set_pref(self.cfg.theme); $w.global::<Theme>().set_hue(self.cfg.hue);
+            if let Some(x) = scene::scene(self.cfg.scene, self.cfg.hue, $w.global::<Theme>().get_dark(), $small) { let a = $w.global::<Art>(); a.set_scene(x.ground); a.set_sky(x.sky); a.set_top(x.top); a.set_bottom(x.bottom); }
             g.set_date(s(today.format("%a, %b %-d").to_string())); g.set_day(s(today.format("%-d").to_string())); g.set_month(s(today.format("%b").to_string())); g.set_late_line(s(&late_line)); g.set_topic_name(s(&self.topic)); g.set_topic_line(s(&self.topic_line)); g.set_count(s(&big)); g.set_count_line(s(&big_line)); g.set_under_line(s(&under_line)); g.set_clock(s(&when)); g.set_now(head_now.clone()); g.set_needle((pos(t) * 1440.0).round() / 1440.0);
             g.set_opts(opts.clone()); g.set_problem(s(trouble.join(" "))); g.set_page(page); g.set_source_line(s(&source));
             g.set_note_path(s(&self.note_path)); g.set_can_go_back(self.trail.len() > 1); g.set_search_line(s(&self.search_line));
@@ -298,10 +299,10 @@ impl App {
             g.set_calendar_line(s("In Google Calendar on the web, open Settings, pick your calendar, then Integrate calendar, and copy the Secret address in iCal format. Anyone who has that address can read the calendar, so paste it only here."));
             g.set_todoist_on(self.todoist_on);
             g.set_todoist_line(s(if self.todoist_on { format!("Connected, {}.", one(self.todoist.len(), "open task", "open tasks")) } else { "In Todoist, open Settings, Integrations, Developer, and copy your API token. That token can do anything in your Todoist, so paste it only here. This app only reads tasks with it.".into() }));
-            g.set_version(s(concat!("Vault Desk ", env!("CARGO_PKG_VERSION"), ". Made with Slint. Icons by Lucide, font M PLUS 1p.")));
+            g.set_version(s(concat!("Vault Desk ", env!("CARGO_PKG_VERSION"), ". Made with Slint. Icons by Lucide, font Google Sans Flex.")));
         }} }
-        if let Some(w) = &self.widget { push!(w); }
-        if let Some(d) = &self.dash { push!(d); }
+        if let Some(w) = &self.widget { push!(w, true); }
+        if let Some(d) = &self.dash { push!(d, false); }
     }
 
     // ---------- opening and closing windows ----------
@@ -454,7 +455,7 @@ impl App {
         let c = &mut self.cfg;
         match k {
             "days" => c.days = v.clamp(1, 7), "cutoff" => c.cutoff = v.clamp(0, 8), "past" => c.past = v != 0, "tasks" => c.tasks = v != 0, "private" => c.private = v != 0,
-            "opacity" => c.opacity = v.clamp(40, 100), "place" => c.place = v.clamp(0, 2), "locked" => c.locked = v != 0, "theme" => c.theme = v.clamp(0, 2), "hue" => c.hue = v.clamp(0, 3), "autostart" => win::set_autostart(v != 0), _ => {}
+            "opacity" => c.opacity = v.clamp(40, 100), "place" => c.place = v.clamp(0, 2), "locked" => c.locked = v != 0, "theme" => c.theme = v.clamp(0, 2), "hue" => c.hue = v.clamp(0, 3), "scene" => c.scene = v.clamp(0, 3), "autostart" => win::set_autostart(v != 0), _ => {}
         }
         c.save(); self.draw(); self.style();
     }
@@ -537,6 +538,7 @@ macro_rules! bind { ($w:expr, $app:expr) => {{
     g.on_open_shelf(|n| { with(|a| { let p = a.m.shelf.iter().flat_map(|t| t.notes.iter().collect::<Vec<_>>()).nth((n - 1).max(0) as usize).map(|x| x.path); if let Some(p) = p { a.open(&p, false); } }); });
     g.on_refresh(|| { with(|a| { a.load_vault(); a.load_notes(); a.load_net(); }); });
     g.on_dashboard(|| { with(|a| a.show_dash()); });
+    g.on_repaint(|| { with(|a| a.draw()); });
     g.on_settings(|| { with(|a| { a.end_search(); a.page = if a.page == 2 { 0 } else { 2 }; a.draw(); }); });
     g.on_search(|q| { with(|a| a.search(&q)); });
     g.on_set_opt(|k, v| { with(|a| a.set_opt(&k, v)); });

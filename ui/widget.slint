@@ -134,11 +134,14 @@ export component NowCard inherits Card {
 export component Widget inherits Window {
     property <int> pref: Theme.pref;
     changed pref => { Theme.apply(); }
+    property <bool> dark: Theme.dark;
+    changed dark => { Act.repaint(); }
+    property <bool> scenic: Data.opts.scene > 0;
     init => { Theme.apply(); }
     title: "Vault Desk widget";
     no-frame: true;
     always-on-top: Data.opts.place == 2;
-    background: Theme.bg;
+    background: scenic ? @linear-gradient(180deg, Art.top, Art.bottom) : Theme.bg;
     default-font-family: Theme.font;
     preferred-width: 360px; preferred-height: 720px;
     min-width: 290px; min-height: 260px;
@@ -147,7 +150,10 @@ export component Widget inherits Window {
     property <string> tip: b1.hover ? (Data.opts.locked ? "Unlock to move" : "Lock in place") : b2.hover ? (Data.opts.past ? "Hide past blocks" : "Show past blocks")
         : b3.hover ? (Data.opts.tasks ? "Hide tasks" : "Show tasks") : b4.hover ? "Light or dark" : b5.hover || wheel.has-hover ? "Refresh. Scroll: " + Data.opts.days + (Data.opts.days == 1 ? " day" : " days") : b6.hover ? "Dashboard" : "";
 
+    if root.scenic: Image { source: Art.scene; width: max(800px, root.width); height: 520px; image-fit: cover; x: (root.width - self.width) / 2; y: root.height - self.height; }
     VerticalLayout {
+        x: 0; y: 0; width: root.width; height: root.height;
+        padding-bottom: !root.scenic || root.height < 480px ? 0px : root.height < 700px ? 46px : 84px;
         Rectangle {
             height: 50px;
             bar := TouchArea {

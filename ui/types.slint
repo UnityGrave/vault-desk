@@ -14,7 +14,7 @@ export struct Cell { level: int, title: string, path: string, today: bool }
 export struct Block { kind: int, depth: int, text: string, cells: [string] }
 export struct DayTab { name: string, number: string, selected: bool }
 export struct Now { title: string, line: string, left: string, hue: int, icon: image, progress: float, next: string, next-line: string }
-export struct Opts { days: int, cutoff: int, past: bool, tasks: bool, private: bool, opacity: int, place: int, locked: bool, autostart: bool, theme: int, hue: int }
+export struct Opts { days: int, cutoff: int, past: bool, tasks: bool, private: bool, opacity: int, place: int, locked: bool, autostart: bool, theme: int, hue: int, scene: int }
 
 export global Data {
     in property <string> date;
@@ -73,6 +73,7 @@ export global Act {
     callback refresh();
     callback dashboard();
     callback settings();
+    callback repaint();
     callback search(string);
     callback set-opt(string, int);
     callback set-vault(string);

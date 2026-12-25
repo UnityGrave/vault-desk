@@ -10,6 +10,8 @@ pub struct Config {
     pub theme: i32,
     /// 0 purple, 1 teal, 2 red, 3 amber
     pub hue: i32,
+    /// The drawn background: 0 plain, 1 night train, 2 lake, 3 city
+    pub scene: i32,
     pub days: i32,
     pub cutoff: i32,
     pub past: bool,
@@ -27,10 +29,10 @@ pub struct Config {
     pub folded: Vec<String>,
 }
 impl Default for Config {
-    fn default() -> Self { Config { vault: String::new(), theme: 0, hue: 0, days: 2, cutoff: 6, past: false, tasks: true, private: false, opacity: 96, place: 0, locked: true, widget: true, geo: None, calendars: 0, folded: vec![] } }
+    fn default() -> Self { Config { vault: String::new(), theme: 0, hue: 0, scene: 1, days: 2, cutoff: 6, past: false, tasks: true, private: false, opacity: 96, place: 0, locked: true, widget: true, geo: None, calendars: 0, folded: vec![] } }
 }
 impl Config {
-    fn tidy(mut self) -> Self { self.theme = self.theme.clamp(0, 2); self.hue = self.hue.clamp(0, 3); self.days = self.days.clamp(1, 7); self.cutoff = self.cutoff.clamp(0, 8); self.opacity = self.opacity.clamp(40, 100); self.place = self.place.clamp(0, 2); self.calendars = self.calendars.min(9); self }
+    fn tidy(mut self) -> Self { self.theme = self.theme.clamp(0, 2); self.hue = self.hue.clamp(0, 3); self.scene = self.scene.clamp(0, 3); self.days = self.days.clamp(1, 7); self.cutoff = self.cutoff.clamp(0, 8); self.opacity = self.opacity.clamp(40, 100); self.place = self.place.clamp(0, 2); self.calendars = self.calendars.min(9); self }
     pub fn load() -> Self { fs::read_to_string(dir().join("settings.json")).ok().and_then(|s| serde_json::from_str::<Config>(&s).ok()).unwrap_or_default().tidy() }
     pub fn save(&self) {
         let d = dir(); let _ = fs::create_dir_all(&d);

@@ -297,6 +297,7 @@ component SettingsPage inherits HorizontalLayout {
         HorizontalLayout { Heading { text: "Look"; horizontal-stretch: 1; } TextButton { text: "Done"; strong: true; clicked => { Act.settings(); } } }
         Setting { title: "Color"; HorizontalLayout { spacing: 8px; for c[i] in Theme.swatches: Press { name: ["Purple", "Teal", "Red", "Amber"][i]; width: 36px; height: 36px; border-radius: 18px; border-width: Data.opts.hue == i ? 3px : 0px; border-color: Theme.ink; background: c; clicked => { Act.set-opt("hue", i); } } } }
         Setting { title: "Light or dark"; Choice { names: ["Same as Windows", "Light", "Dark"]; value: Data.opts.theme; chosen(i) => { Act.set-opt("theme", i); } } }
+        Setting { title: "Background"; Choice { names: ["Plain", "Night train", "Lake", "City"]; value: Data.opts.scene; chosen(i) => { Act.set-opt("scene", i); } } }
         VerticalLayout { padding-top: 16px; Heading { text: "Widget"; } }
         Setting { title: "Show the widget"; note: "The small agenda that sits on your desktop."; TextButton { text: "Show or hide"; clicked => { Act.hide-widget(); } } }
         Setting { title: "Where it sits"; note: "On the desktop keeps it behind your other windows."; Choice { names: ["On the desktop", "Normal", "Always on top"]; value: Data.opts.place; chosen(i) => { Act.set-opt("place", i); } } }
@@ -344,10 +345,13 @@ component VaultPage inherits VerticalLayout {
 export component Dash inherits Window {
     property <int> pref: Theme.pref;
     changed pref => { Theme.apply(); }
+    property <bool> dark: Theme.dark;
+    changed dark => { Act.repaint(); }
+    property <bool> scenic: Data.opts.scene > 0;
     init => { Theme.apply(); }
     title: "Vault Desk";
     icon: @image-url("app-256.png");
-    background: Theme.bg;
+    background: scenic ? @linear-gradient(180deg, Art.top, Art.bottom) : Theme.bg;
     default-font-family: Theme.font;
     preferred-width: 1320px; preferred-height: 900px;
     min-width: 1180px; min-height: 640px;
@@ -371,7 +375,10 @@ export component Dash inherits Window {
             if (e.text == Key.Escape && Data.page != 0 && Data.page != 3) { Act.close-note(); return accept; }
             reject
         }
+        if root.scenic: Image { source: Art.scene; width: max(2560px, root.width); height: 520px; image-fit: cover; x: (root.width - self.width) / 2; y: root.height - self.height; }
         VerticalLayout { x: 0; y: 0; width: root.width; height: root.height; padding: 18px; padding-top: 16px; spacing: 12px;
+            // The cards stop above the skyline.
+            padding-bottom: !root.scenic ? 18px : root.height < 760px ? 44px : 92px;
             HorizontalLayout { spacing: 16px; height: 78px;
                 Badge { size: 78px; shape: Art.scallop; tint: Theme.tone;
                     VerticalLayout { alignment: center; spacing: -5px;
@@ -379,7 +386,7 @@ export component Dash inherits Window {
                         Label { text: Data.month; font-size: 13px; font-weight: 700; horizontal-alignment: center; color: Theme.accent; }
                     }
                 }
-                VerticalLayout { alignment: center; horizontal-stretch: 1; spacing: -2px;
+                VerticalLayout { alignment: center; horizontal-stretch: root.scenic ? 0 : 1; spacing: -2px;
                     HorizontalLayout { alignment: start; spacing: 2px; height: 26px;
                         Label { text: Data.clock + (Data.late-line + Data.under-line == "" ? "" : "."); font-size: 15px; color: Theme.soft; }
                         if Data.late-line != "": Press { name: Data.late-line; border-radius: 8px; background: self.hover ? Theme.late-tone : transparent; clicked => { Act.show-late(); } HorizontalLayout { padding-left: 5px; padding-right: 5px; Label { text: Data.late-line; font-size: 15px; font-weight: 700; color: Theme.late; } } }
@@ -389,6 +396,10 @@ export component Dash inherits Window {
                         if Data.count != "": Label { text: Data.count; font-size: 38px; font-weight: 800; color: Theme.accent; }
                         Label { text: Data.count-line; font-size: 30px; font-weight: 700; }
                     }
+                }
+                if root.scenic: Rectangle { horizontal-stretch: 1; min-width: 0px;
+                    // With little room only the moon shows, and with none nothing does.
+                    Rectangle { width: parent.width >= 330px ? 320px : parent.width >= 196px ? 186px : 0px; height: 110px; x: parent.width - self.width; y: -16px; clip: true; Image { x: parent.width - self.width; y: 0; width: 320px; height: 110px; source: Art.sky; } }
                 }
                 VerticalLayout { alignment: center; width: max(300px, min(520px, root.width * 0.3)); find := SearchBox { leave => { keys.focus(); } } }
                 VerticalLayout { alignment: center;
