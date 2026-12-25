@@ -1,0 +1,87 @@
+export struct Row {
+    // 0 heading, 1 block, 2 the time right now, 3 all day, 4 task, 5 a line of text, 6 free time
+    kind: int, title: string, sub: string, right: string, hue: int, icon: image,
+    past: bool, current: bool, late: bool, progress: float, detail: string, path: string, link: string,
+    // For rows that touch: 1 is the first of its stack, 2 the last, 3 both. `fold` names a heading that can close.
+    pos: int, fold: string, folded: bool,
+}
+export struct Seg { x: float, w: float, hue: int, title: string, icon: image, past: bool, current: bool }
+export struct Tick { x: float, text: string }
+export struct NoteRow { title: string, sub: string, path: string, right: string, icon: image, heading: bool, pos: int }
+export struct Topic { name: string, notes: [NoteRow] }
+export struct Pill { name: string, count: int, selected: bool, late: bool, id: int }
+export struct Cell { level: int, title: string, path: string, today: bool }
+export struct Block { kind: int, depth: int, text: string, cells: [string] }
+export struct DayTab { name: string, number: string, selected: bool }
+export struct Now { title: string, line: string, left: string, hue: int, icon: image, progress: float, next: string, next-line: string }
+export struct Opts { days: int, cutoff: int, past: bool, tasks: bool, private: bool, opacity: int, place: int, locked: bool, autostart: bool, theme: int, hue: int }
+
+export global Data {
+    in property <string> date;
+    in property <string> clock;
+    in property <string> day; in property <string> month;
+    // The line at the top: a number and what it counts
+    in property <string> count; in property <string> count-line; in property <string> under-line; in property <string> late-line;
+    // What is typed in the search box. The app clears it when a note opens.
+    in-out property <string> query;
+    in property <Now> now;
+    in property <[Row]> widget-rows;
+    in property <[Row]> day-rows;
+    in property <[Row]> task-rows;
+    in property <[DayTab]> tabs;
+    in property <[Seg]> ribbon;
+    in property <[Tick]> ticks;
+    in property <float> needle;
+    in property <[Topic]> shelf;
+    in property <[Pill]> pills;
+    in property <[NoteRow]> recent;
+    in property <[NoteRow]> hits;
+    in property <[NoteRow]> topic; in property <string> topic-name; in property <string> topic-line;
+    in property <string> search-line;
+    in property <[Cell]> log;
+    in property <[Tick]> months;
+    in property <string> source-line;
+    in property <string> problem;
+    in property <int> page; // 0 day, 1 a note, 2 settings, 3 choose the vault, 4 the notes of one topic
+    in property <string> note-path;
+    in property <[Block]> note;
+    in property <[NoteRow]> note-links;
+    in property <[NoteRow]> note-back;
+    in property <bool> can-go-back;
+    in property <Opts> opts;
+    in property <string> vault;
+    in property <string> vault-error;
+    in property <[NoteRow]> calendars;
+    in property <string> calendar-line; in property <string> calendar-error; in property <string> todoist-error;
+    in property <bool> todoist-on;
+    in property <string> todoist-line;
+    in property <string> version;
+}
+export global Act {
+    callback open-note(string);
+    callback open-link(string);
+    callback open-in-obsidian();
+    callback back();
+    callback close-note();
+    callback pick-day(int);
+    callback pick-pill(int);
+    callback fold(string);
+    callback open-first();
+    callback open-shelf(int);
+    callback open-topic(string);
+    callback show-late();
+    callback refresh();
+    callback dashboard();
+    callback settings();
+    callback search(string);
+    callback set-opt(string, int);
+    callback set-vault(string);
+    callback add-calendar(string);
+    callback remove-calendar(int);
+    callback set-todoist(string);
+    callback drop-todoist();
+    callback drag(bool);
+    callback resize(bool);
+    callback hide-widget();
+    callback quit();
+}

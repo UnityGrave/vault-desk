@@ -1,0 +1,133 @@
+import { Palette } from "std-widgets.slint";
+import "fonts/mp400.ttf";
+import "fonts/mp500.ttf";
+import "fonts/mp700.ttf";
+import "fonts/mp800.ttf";
+
+struct Tones { canvas: color, card: color, item: color, tone: color, accent: color, on-accent: color, second: color, ink: color, soft: color }
+
+export global Theme {
+    // 0 follows Windows, 1 light, 2 dark
+    in property <int> pref: 0;
+    // 0 purple, 1 teal, 2 red, 3 amber
+    in property <int> hue: 0;
+    out property <bool> dark: pref == 2 || (pref == 0 && Palette.color-scheme == ColorScheme.dark);
+    /// Text boxes and switches come from the toolkit, so they are told the choice too.
+    public function apply() { Palette.color-scheme = pref == 1 ? ColorScheme.light : pref == 2 ? ColorScheme.dark : ColorScheme.unknown; }
+    out property <string> font: "M PLUS 1p";
+    out property <[color]> swatches: dark ? [#b79cff, #8ee3e4, #ff9f9f, #f5b86c] : [#6440b8, #0a666b, #a0353c, #7d4c00];
+    // Each step is a flat, opaque tone: the window, a card on it, a row in the card, the thing that is picked.
+    property <[Tones]> set: dark ? [
+        { canvas: #17131f, card: #25212f, item: #2f293d, tone: #45385f, accent: #b79cff, on-accent: #24123f, second: #f0a6d8, ink: #ece7f6, soft: #b3abc4 },
+        { canvas: #131b1b, card: #202c2c, item: #2a3a3a, tone: #334b4c, accent: #8ee3e4, on-accent: #052a2b, second: #b6b9f7, ink: #e4f0f0, soft: #aabebe },
+        { canvas: #1e1313, card: #2e2222, item: #3b2a2a, tone: #5b3b3b, accent: #ff9f9f, on-accent: #3f0a0e, second: #f0c28a, ink: #f6e8e7, soft: #c6acab },
+        { canvas: #17130f, card: #272019, item: #332a21, tone: #523e28, accent: #f5b86c, on-accent: #3a2200, second: #efa9b7, ink: #f4ebe1, soft: #c4b6a6 },
+    ] : [
+        { canvas: #ece5f7, card: #faf7ff, item: #efe8fa, tone: #dacdf5, accent: #6440b8, on-accent: #ffffff, second: #932872, ink: #211a30, soft: #5f5673 },
+        { canvas: #dcecec, card: #f5fbfb, item: #e3f0f0, tone: #bfe0e0, accent: #0a666b, on-accent: #ffffff, second: #4a4fae, ink: #122526, soft: #476162 },
+        { canvas: #f6e4e2, card: #fff8f7, item: #f8e9e7, tone: #f2cfcd, accent: #a0353c, on-accent: #ffffff, second: #7d4d00, ink: #2f1817, soft: #74524f },
+        { canvas: #f3e8db, card: #fffaf4, item: #f7ecdf, tone: #f0d7b5, accent: #7d4c00, on-accent: #ffffff, second: #a03850, ink: #2a1d10, soft: #6d5a45 },
+    ];
+    property <Tones> t: set[hue];
+    out property <color> bg: t.canvas;
+    out property <color> card: t.card;
+    out property <color> fill: t.item;
+    out property <color> tone: t.tone;
+    out property <color> ink: t.ink;
+    out property <color> soft: t.soft;
+    out property <color> rule: t.tone;
+    out property <color> accent: t.accent;
+    out property <color> on-accent: t.on-accent;
+    out property <color> second: t.second;
+    out property <color> late: dark ? #ffb0a3 : #a5261c;
+    out property <color> late-tone: dark ? #6b2f33 : #fbd5cf;
+    // sleep, move, care, food, japanese, game, work, class, travel, make, show, other
+    out property <[color]> kinds: dark
+        ? [#9aa2f7, #ff9d67, #66cfe5, #f2c65c, #ff8c99, #c7a3fb, #89b1ff, #89b1ff, #b5bbc7, #5fd6b8, #ff98c8, #b5bbc7]
+        : [#4a52b8, #b8480a, #0a6b80, #805a00, #b51c34, #7a3fc2, #1c55c4, #1c55c4, #545a66, #006b57, #b0296e, #545a66];
+    // Cards that touch share a narrow seam and keep only a small corner there.
+    out property <length> big: 24px;
+    out property <length> small: 6px;
+    out property <length> seam: 3px;
+}
+
+export component Label inherits Text {
+    font-family: Theme.font;
+    color: Theme.ink;
+    font-size: 15px;
+    vertical-alignment: center;
+}
+
+/// A button that also works from the keyboard and says its name to a screen reader.
+export component Press inherits Rectangle {
+    in property <string> name;
+    in property <bool> selected;
+    in property <bool> active: true;
+    out property <bool> hover: touch.has-hover;
+    out property <bool> focused: keys.has-focus;
+    callback clicked;
+    accessible-role: button;
+    accessible-label: name;
+    accessible-action-default => { root.clicked(); }
+    keys := FocusScope {
+        focus-on-click: false; enabled: root.active;
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") { root.clicked(); return accept; }
+            reject
+        }
+    }
+    touch := TouchArea { enabled: root.active; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    @children
+    Rectangle { border-width: keys.has-focus ? 2px : 0px; border-color: Theme.ink; border-radius: root.border-radius; }
+}
+
+export component IconButton inherits Press {
+    in property <image> icon;
+    in property <bool> on: true;
+    in property <length> size: 32px;
+    in property <bool> plate;
+    width: size; height: size;
+    border-radius: self.width / 2;
+    background: root.plate ? (self.hover ? Theme.tone : Theme.card) : self.hover ? Theme.tone : transparent;
+    Image { source: root.icon; width: 18px; height: 18px; colorize: root.on ? Theme.ink : Theme.soft.with-alpha(0.55); }
+}
+
+export component TextButton inherits Press {
+    in property <string> text;
+    in property <bool> strong;
+    name: text;
+    height: 36px;
+    border-radius: 18px;
+    horizontal-stretch: 0;
+    background: strong ? Theme.accent : self.hover ? Theme.accent.with-alpha(0.35) : Theme.tone;
+    HorizontalLayout { padding-left: 16px; padding-right: 16px;
+        Label { text: root.text; font-weight: 500; font-size: 14px; color: root.strong ? Theme.on-accent : Theme.ink; }
+    }
+}
+
+/// One card in a stack of cards. `top` and `end` say whether it is the first or the last, which get the large corners.
+export component Card inherits Rectangle {
+    in property <bool> top: true; in property <bool> end: true;
+    background: Theme.card;
+    border-radius: Theme.small;
+    border-top-left-radius: top ? Theme.big : Theme.small; border-top-right-radius: self.border-top-left-radius;
+    border-bottom-left-radius: end ? Theme.big : Theme.small; border-bottom-right-radius: self.border-bottom-left-radius;
+}
+
+/// The scalloped badge.
+export component Badge inherits Rectangle {
+    in property <image> shape; in property <color> tint: Theme.tone; in property <length> size: 76px;
+    width: size; height: size;
+    Image { source: root.shape; width: 100%; height: 100%; colorize: root.tint; }
+    @children
+}
+
+/// A short label in a pill, such as the days left for a task.
+export component Tag inherits Rectangle {
+    in property <string> text; in property <bool> late; in property <bool> hot;
+    height: 24px; width: tl.preferred-width + 20px; border-radius: 12px; horizontal-stretch: 0;
+    background: late ? Theme.late-tone : hot ? Theme.accent : Theme.tone;
+    tl := Label { text: root.text; font-size: 13px; font-weight: 700; color: root.late ? (Theme.dark ? #ffdad4 : #7a150d) : root.hot ? Theme.on-accent : Theme.ink; }
+}
+
+export global Art { in property <image> scallop; in property <image> wave; in property <image> search; in property <image> chevron; in property <image> down; in property <image> back; in property <image> home; in property <image> check; }

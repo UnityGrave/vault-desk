@@ -1,0 +1,48 @@
+[package]
+name = "vault-desk"
+version = "0.2.0"
+edition = "2021"
+description = "A small desktop agenda widget and dashboard that reads an Obsidian vault from disk"
+license = "GPL-3.0-only"
+
+[[bin]]
+name = "VaultDesk"
+path = "src/main.rs"
+
+[features]
+# Only for tests: lets environment variables fake the clock, the settings folder and the two web addresses.
+testkit = []
+
+[dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "unstable-winit-030"] }
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rrule = "0.14"
+chrono-tz = "0.10"
+ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier", "gzip"] }
+
+[target.'cfg(windows)'.dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["system-tray"] }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Accessibility",
+  "Win32_Graphics_Dwm", "Win32_Security_Credentials", "Win32_System_Registry", "Win32_System_Threading",
+  "Win32_Security", "Win32_Storage_FileSystem" ] }
+
+[build-dependencies]
+slint-build = "=1.19.1"
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Builds faster, for trying things out.
+[profile.quick]
+inherits = "release"
+opt-level = 1
+lto = false
+codegen-units = 16

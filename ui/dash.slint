@@ -1,0 +1,417 @@
+import { ScrollView, LineEdit, Slider, Switch, ComboBox } from "std-widgets.slint";
+import { Theme, Label, Press, IconButton, TextButton, Card, Badge, Tag, Art } from "theme.slint";
+import { Data, Act, Row, Seg, NoteRow, Cell, Block, Topic, Pill } from "types.slint";
+import { AgendaRow, NowCard } from "widget.slint";
+
+component Heading inherits Label { font-size: 18px; font-weight: 800; }
+
+component Column inherits Rectangle {
+    in property <length> foot: 18px;
+    public function top() { v.content-y = 0; }
+    clip: true;
+    v := ScrollView {
+        horizontal-scrollbar-policy: always-off;
+        VerticalLayout { width: v.visible-width; alignment: start; padding-right: 10px; padding-bottom: root.foot; @children }
+    }
+}
+
+/// The whole day from cutoff to cutoff, drawn to scale. The wave is the part that is over, so it ends at now.
+component Ribbon inherits Card {
+    height: 104px;
+    in-out property <length> w: self.width - 36px;
+    Rectangle { x: 18px; width: root.w; y: 12px; height: parent.height - 12px;
+        Rectangle { y: 0; x: 0; height: 14px; width: max(0px, parent.width * Data.needle - 6px); clip: true; Image { x: 0; y: 0; source: Art.wave; width: 2560px; height: 14px; colorize: Theme.accent; } }
+        Rectangle { y: 5px; height: 4px; border-radius: 2px; x: parent.width * Data.needle + 6px; width: max(0px, parent.width - self.x); background: Theme.tone; }
+        Rectangle { y: 1px; x: parent.width * Data.needle - 6px; width: 12px; height: 12px; border-radius: 6px; background: Theme.second; }
+        for s in Data.ribbon: Rectangle {
+            y: 24px; height: 38px;
+            x: parent.width * s.x; width: max(4px, parent.width * s.w - 3px); border-radius: min(12px, self.width / 2);
+            background: s.current ? Theme.accent : self.width <= 20px ? Theme.kinds[s.hue].with-alpha(s.past ? 0.45 : 0.9) : s.past ? Theme.fill : Theme.tone;
+            if self.width > 20px && self.width <= 84px: Image { source: s.icon; width: 17px; height: 17px; colorize: s.current ? Theme.on-accent : s.past ? Theme.soft.with-alpha(0.6) : Theme.kinds[s.hue]; }
+            if self.width > 84px: HorizontalLayout { padding-left: 12px; padding-right: 8px; spacing: 7px;
+                VerticalLayout { alignment: center; Image { source: s.icon; width: 16px; height: 16px; colorize: s.current ? Theme.on-accent : s.past ? Theme.soft.with-alpha(0.6) : Theme.kinds[s.hue]; } }
+                Label { text: s.title; overflow: elide; font-size: 14px; horizontal-stretch: 1; font-weight: s.current ? 700 : 500; color: s.current ? Theme.on-accent : s.past ? Theme.soft : Theme.ink; }
+            }
+        }
+        for k in Data.ticks: Label { x: min(parent.width * k.x, parent.width - self.width); y: 65px; text: k.text; font-size: 13px; color: Theme.soft; }
+    }
+}
+
+component NoteLine inherits Press {
+    in property <NoteRow> n;
+    in property <bool> one; // name, folder and time on one line
+    name: n.title;
+    border-radius: Theme.small;
+    border-top-left-radius: n.pos == 1 || n.pos == 3 ? 16px : Theme.small; border-top-right-radius: self.border-top-left-radius;
+    border-bottom-left-radius: n.pos == 2 || n.pos == 3 ? 16px : Theme.small; border-bottom-right-radius: self.border-bottom-left-radius;
+    height: l.preferred-height;
+    background: self.hover ? Theme.tone : Theme.fill;
+    l := HorizontalLayout { padding: 7px; padding-left: 14px; padding-right: 14px; spacing: 10px;
+        VerticalLayout { horizontal-stretch: 1; alignment: center;
+            Label { text: n.title; font-size: 15px; font-weight: 500; overflow: elide; }
+            if n.sub != "" && !root.one: Label { text: n.sub; font-size: 13.5px; color: Theme.soft; overflow: elide; }
+        }
+        if n.sub != "" && root.one: Label { text: n.sub; max-width: root.width * 0.3; font-size: 13.5px; color: Theme.soft; overflow: elide; }
+        if n.right != "": Label { text: n.right; font-size: 13.5px; color: Theme.soft; }
+    }
+    clicked => { Act.open-note(n.path); }
+}
+component NoteList inherits VerticalLayout {
+    in property <[NoteRow]> notes;
+    in property <bool> one;
+    spacing: Theme.seam;
+    for n in notes: VerticalLayout {
+        if n.heading: VerticalLayout { padding-top: 7px; padding-bottom: 2px; padding-left: 2px; Label { text: n.title; font-size: 14px; font-weight: 700; color: Theme.soft; } }
+        if !n.heading: NoteLine { n: n; one: root.one; }
+    }
+}
+
+component SearchBox inherits Rectangle {
+    public function grab() { input.focus(); input.select-all(); }
+    callback leave();
+    out property <bool> typing: input.has-focus;
+    height: 46px; border-radius: 23px; background: Theme.card;
+    border-width: input.has-focus ? 2px : 0px; border-color: Theme.accent;
+    TouchArea { mouse-cursor: text; clicked => { input.focus(); } }
+    HorizontalLayout { padding-left: 18px; padding-right: 10px; spacing: 12px;
+        VerticalLayout { alignment: center; Image { source: Art.search; width: 18px; height: 18px; colorize: Theme.soft; } }
+        Rectangle { horizontal-stretch: 1; clip: true;
+            input := TextInput {
+                x: 0; width: parent.width; height: parent.height; vertical-alignment: center; single-line: true;
+                font-family: Theme.font; font-size: 15px; color: Theme.ink; selection-background-color: Theme.accent; selection-foreground-color: Theme.on-accent;
+                text <=> Data.query;
+                accessible-role: text-input; accessible-label: "Search your notes";
+                edited => { Act.search(self.text); }
+                accepted => { Act.open-first(); }
+                key-pressed(e) => { if (e.text == Key.Escape) { Data.query = ""; Act.search(""); root.leave(); return accept; } reject }
+            }
+            if Data.query == "": Label { x: 0; text: "Search your notes"; color: Theme.soft; }
+        }
+        VerticalLayout { alignment: center; Rectangle { height: 26px; border-radius: 13px; background: Theme.fill; HorizontalLayout { padding-left: 11px; padding-right: 11px; Label { text: Data.query == "" ? "Ctrl K" : "Esc"; font-size: 13px; color: Theme.soft; } } } }
+    }
+}
+
+component LeftColumn inherits VerticalLayout {
+    spacing: Theme.seam;
+    NowCard { end: false; }
+    Card { top: false; vertical-stretch: 1;
+        VerticalLayout { padding: 14px; padding-right: 6px; padding-bottom: 0px; spacing: 8px;
+            HorizontalLayout { spacing: 2px; padding-right: 8px;
+                for d[i] in Data.tabs: Press {
+                    name: d.name + " " + d.number; height: 54px; border-radius: 16px; horizontal-stretch: 1;
+                    background: d.selected ? Theme.accent : self.hover ? Theme.fill : transparent;
+                    clicked => { Act.pick-day(i); }
+                    VerticalLayout { alignment: center;
+                        Label { text: d.name; horizontal-alignment: center; font-size: 13px; color: d.selected ? Theme.on-accent : Theme.soft; }
+                        Label { text: d.number; horizontal-alignment: center; font-size: 17px; font-weight: 700; color: d.selected ? Theme.on-accent : Theme.ink; }
+                    }
+                }
+            }
+            Column { vertical-stretch: 1;
+                for it in Data.day-rows: AgendaRow { r: it; }
+                VerticalLayout { padding-top: 12px; padding-left: 8px; Label { text: Data.source-line; wrap: word-wrap; font-size: 13.5px; color: Theme.soft; } }
+            }
+        }
+    }
+}
+
+component Tasks inherits Card {
+    VerticalLayout { padding: 18px; padding-right: 8px; padding-bottom: 0px; spacing: 12px;
+        HorizontalLayout { alignment: start; spacing: 6px;
+            for p[i] in Data.pills: Press {
+                name: p.name + ", " + p.count; height: 34px; border-radius: p.selected ? 17px : 10px;
+                background: p.selected ? Theme.accent : self.hover ? Theme.tone : Theme.fill;
+                clicked => { Act.pick-pill(p.id); }
+                HorizontalLayout { padding-left: 11px; padding-right: 11px; spacing: 6px;
+                    Label { text: p.name; font-size: 14px; font-weight: 500; color: p.selected ? Theme.on-accent : Theme.ink; }
+                    Label { text: p.count; font-size: 14px; font-weight: 800; color: p.selected ? Theme.on-accent : p.late ? Theme.late : Theme.accent; }
+                }
+            }
+        }
+        Column { vertical-stretch: 1; for it in Data.task-rows: AgendaRow { r: it; stacked: true; } }
+    }
+}
+
+/// Every note of one topic, the newest on top.
+component TopicPage inherits Card {
+    VerticalLayout { padding: 14px; padding-left: 18px; padding-right: 8px; padding-bottom: 0px; spacing: 10px;
+        HorizontalLayout { spacing: 8px; height: 36px; padding-right: 10px;
+            IconButton { name: "Back to tasks"; size: 36px; icon: Art.back; clicked => { Act.close-note(); } }
+            Heading { text: Data.topic-name; font-size: 21px; horizontal-stretch: 1; overflow: elide; }
+            Label { text: Data.topic-line; font-size: 14px; color: Theme.soft; }
+        }
+        tc := Column { vertical-stretch: 1; NoteList { notes: Data.topic; one: true; } }
+    }
+    property <string> which: Data.topic-name;
+    changed which => { tc.top(); }
+}
+
+component Results inherits Card {
+    VerticalLayout { padding: 18px; padding-right: 8px; padding-bottom: 0px; spacing: 10px;
+        Label { text: Data.search-line; font-size: 14px; color: Theme.soft; wrap: word-wrap; }
+        Column { vertical-stretch: 1; NoteList { notes: Data.hits; } }
+    }
+}
+
+component Shortcuts inherits Card {
+    height: sl.preferred-height;
+    sl := VerticalLayout { padding: 18px; padding-bottom: 14px; spacing: 6px;
+        HorizontalLayout { Heading { text: "Shortcuts"; horizontal-stretch: 1; } Label { text: "Alt and the number"; font-size: 13.5px; color: Theme.soft; } }
+        for pair in ceil(Data.shelf.length / 2): HorizontalLayout { spacing: 10px;
+            for side in 2: VerticalLayout { alignment: start; horizontal-stretch: 1; min-width: 60px; preferred-width: 100px;
+                property <Topic> t: pair * 2 + side < Data.shelf.length ? Data.shelf[pair * 2 + side] : { name: "", notes: [] };
+                if t.name != "": Press { name: "All notes in " + t.name; height: 26px; border-radius: 10px; background: self.hover ? Theme.tone : transparent; clicked => { Act.open-topic(t.name); }
+                    HorizontalLayout { alignment: start; padding-left: 2px; spacing: 3px; Label { text: t.name; font-size: 14px; font-weight: 700; color: Theme.second; } VerticalLayout { alignment: center; Image { source: Art.chevron; width: 14px; height: 14px; colorize: Theme.second; } } }
+                }
+                for n in t.notes: Press {
+                    name: n.title; height: 31px; border-radius: 10px; background: self.hover ? Theme.tone : transparent;
+                    clicked => { Act.open-note(n.path); }
+                    HorizontalLayout { padding-left: 2px; padding-right: 4px; spacing: 7px;
+                        VerticalLayout { alignment: center; Image { source: n.icon; width: 16px; height: 16px; colorize: Theme.accent; } }
+                        Label { text: n.title; font-size: 14.5px; font-weight: 500; horizontal-stretch: 1; overflow: elide; }
+                        Label { text: n.right; font-size: 13px; color: Theme.soft; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Log inherits Card {
+    // 24 weeks, a column each, Monday on top. Clicking a day opens its note.
+    property <length> s: min(17px, (self.width - 36px) / 24);
+    property <string> over;
+    height: 7 * s + 78px;
+    VerticalLayout { padding: 18px; padding-top: 14px; padding-bottom: 12px; spacing: 6px;
+        HorizontalLayout { spacing: 6px; Heading { text: "Daily log"; horizontal-stretch: 1; }
+            if root.over != "": Label { text: root.over; font-size: 13.5px; color: Theme.soft; }
+            if root.over == "": Label { text: "Less"; font-size: 13px; color: Theme.soft; }
+            if root.over == "": HorizontalLayout { spacing: 4px; padding-top: 7px; padding-bottom: 7px;
+                for l in 5: VerticalLayout { alignment: center; Rectangle { width: 9px; height: 9px; border-radius: 4.5px; background: l == 0 ? Theme.tone.with-alpha(0.6) : Theme.accent.with-alpha(0.12 + 0.22 * l); } }
+            }
+            if root.over == "": Label { text: "More"; font-size: 13px; color: Theme.soft; }
+        }
+        Rectangle { height: 7 * root.s;
+            for c[i] in Data.log: Rectangle {
+                x: floor(i / 7) * root.s; y: mod(i, 7) * root.s; width: root.s - 3px; height: self.width; border-radius: self.width / 2;
+                background: c.level < 0 ? transparent : c.level == 0 ? Theme.tone.with-alpha(0.6) : Theme.accent.with-alpha(0.12 + 0.22 * c.level);
+                border-width: c.today ? 2px : 0px; border-color: Theme.second;
+                if c.level > 0: TouchArea { mouse-cursor: pointer; clicked => { Act.open-note(c.path); } changed has-hover => { root.over = self.has-hover ? c.title : ""; } }
+            }
+        }
+        Rectangle { height: 18px; for m in Data.months: Label { x: m.x * 24 * root.s; text: m.text; font-size: 13px; color: Theme.soft; } }
+    }
+}
+
+component RightColumn inherits VerticalLayout {
+    in property <bool> tall: true;
+    spacing: Theme.seam;
+    Shortcuts { end: false; }
+    Card { top: false; end: !root.tall; vertical-stretch: 1; min-height: 80px;
+        VerticalLayout { padding: 18px; padding-top: 14px; padding-right: 8px; padding-bottom: 0px; spacing: 2px;
+            Heading { text: "Recently changed"; }
+            Column { vertical-stretch: 1; foot: 12px; NoteList { notes: Data.recent; one: true; } }
+        }
+    }
+    if root.tall: Log { top: false; }
+}
+
+component DocBlock inherits Rectangle {
+    in property <Block> b;
+    height: l.preferred-height;
+    l := VerticalLayout {
+        padding-top: b.kind == 0 ? 0px : b.kind == 1 ? 20px : b.kind == 2 ? 14px : b.kind == 7 ? 8px : 2px;
+        padding-bottom: 2px;
+        if b.kind == 0: Label { text: b.text; font-size: 30px; font-weight: 800; wrap: word-wrap; }
+        if b.kind == 1: Label { text: b.text; font-size: 21px; font-weight: 700; wrap: word-wrap; }
+        if b.kind == 2: Label { text: b.text; font-size: 17px; font-weight: 700; wrap: word-wrap; }
+        if b.kind == 3: Label { text: b.text; font-size: 16px; wrap: word-wrap; min-height: b.text == "" ? 8px : 0px; max-height: b.text == "" ? 8px : 100000px; }
+        if b.kind == 4: HorizontalLayout { padding-left: 6px + b.depth * 18px; Label { text: b.text; font-size: 16px; wrap: word-wrap; } }
+        if b.kind == 5: Rectangle { background: Theme.fill; border-radius: 12px; HorizontalLayout { padding: 9px; padding-left: 14px; padding-right: 14px; Label { text: b.text; font-size: 16px; wrap: word-wrap; } } }
+        if b.kind == 6: Rectangle { background: Theme.fill; HorizontalLayout { padding: 2px; padding-left: 14px; Label { text: b.text; font-size: 14px; font-family: "Cascadia Mono"; wrap: char-wrap; } } }
+        if b.kind == 7 || b.kind == 8: VerticalLayout {
+            HorizontalLayout { spacing: 14px; padding-top: 5px; padding-bottom: 5px;
+                for c in b.cells: Label { width: (root.width - 14px * (b.cells.length - 1)) / b.cells.length; text: c; font-size: 15px; font-weight: b.kind == 8 ? 700 : 400; wrap: word-wrap; vertical-alignment: top; }
+            }
+            Rectangle { height: 1px; background: Theme.rule; }
+        }
+        if b.kind == 9: VerticalLayout { padding-top: 8px; padding-bottom: 8px; Rectangle { height: 1px; background: Theme.rule; } }
+    }
+}
+
+component NotePage inherits HorizontalLayout {
+    spacing: 12px;
+    property <string> which: Data.note-path;
+    changed which => { nc.top(); }
+    Card { horizontal-stretch: 1;
+        VerticalLayout { padding: 14px; padding-left: 18px; padding-bottom: 0px; padding-right: 8px; spacing: 10px;
+            HorizontalLayout { spacing: 4px; height: 36px;
+                IconButton { name: "Back"; size: 36px; icon: Art.back; clicked => { if (Data.can-go-back) { Act.back(); } else { Act.close-note(); } } }
+                IconButton { name: "Close the note"; size: 36px; icon: Art.home; clicked => { Act.close-note(); } }
+                Label { text: "  " + Data.note-path; font-size: 14px; color: Theme.soft; overflow: elide; horizontal-stretch: 1; }
+                TextButton { text: "Open in Obsidian"; clicked => { Act.open-in-obsidian(); } }
+                Rectangle { width: 6px; }
+            }
+            nc := Column { vertical-stretch: 1; for b in Data.note: HorizontalLayout { alignment: start; padding-left: 8px; DocBlock { width: min(760px, nc.width - 40px); b: b; } } }
+        }
+    }
+    if Data.note-links.length + Data.note-back.length > 0: Card { width: 262px;
+        VerticalLayout { padding: 16px; padding-right: 8px; padding-bottom: 0px;
+            Column { vertical-stretch: 1;
+                if Data.note-links.length > 0: VerticalLayout { padding-bottom: 6px; Heading { text: "Links to"; } }
+                NoteList { notes: Data.note-links; }
+                if Data.note-back.length > 0: VerticalLayout { padding-top: Data.note-links.length > 0 ? 18px : 0px; padding-bottom: 6px; Heading { text: "Linked from"; } }
+                NoteList { notes: Data.note-back; }
+            }
+        }
+    }
+}
+
+component Setting inherits HorizontalLayout {
+    in property <string> title; in property <string> note;
+    spacing: 20px; padding-top: 9px; padding-bottom: 9px;
+    VerticalLayout { horizontal-stretch: 1; alignment: center;
+        Label { text: title; font-weight: 500; font-size: 16px; }
+        if note != "": Label { text: note; font-size: 14px; color: Theme.soft; wrap: word-wrap; }
+    }
+    VerticalLayout { alignment: center; @children }
+}
+component Choice inherits HorizontalLayout {
+    in property <[string]> names; in property <int> value; callback chosen(int);
+    spacing: 4px;
+    for n[i] in names: Press { name: n; border-radius: i == value ? 17px : 10px; height: 34px; background: i == value ? Theme.accent : self.hover ? Theme.tone : Theme.fill; clicked => { root.chosen(i); }
+        HorizontalLayout { padding-left: 12px; padding-right: 12px; Label { text: n; font-size: 14px; font-weight: 500; color: i == value ? Theme.on-accent : Theme.ink; } } }
+}
+component Step inherits HorizontalLayout {
+    in property <string> text; callback go(int);
+    spacing: 8px;
+    TextButton { text: "–"; name: "Less"; clicked => { root.go(-1); } }
+    Label { text: root.text; width: 74px; horizontal-alignment: center; font-weight: 500; }
+    TextButton { text: "+"; name: "More"; clicked => { root.go(1); } }
+}
+component Onoff inherits Switch { in property <bool> now; callback set(int); checked: now; toggled => { root.set(self.checked ? 1 : 0); } }
+
+component SettingsPage inherits HorizontalLayout {
+    spacing: 12px;
+    Card { horizontal-stretch: 1; preferred-width: 100px; VerticalLayout { padding: 22px; padding-right: 10px; padding-bottom: 0px; Column {
+        HorizontalLayout { Heading { text: "Look"; horizontal-stretch: 1; } TextButton { text: "Done"; strong: true; clicked => { Act.settings(); } } }
+        Setting { title: "Color"; HorizontalLayout { spacing: 8px; for c[i] in Theme.swatches: Press { name: ["Purple", "Teal", "Red", "Amber"][i]; width: 36px; height: 36px; border-radius: 18px; border-width: Data.opts.hue == i ? 3px : 0px; border-color: Theme.ink; background: c; clicked => { Act.set-opt("hue", i); } } } }
+        Setting { title: "Light or dark"; Choice { names: ["Same as Windows", "Light", "Dark"]; value: Data.opts.theme; chosen(i) => { Act.set-opt("theme", i); } } }
+        VerticalLayout { padding-top: 16px; Heading { text: "Widget"; } }
+        Setting { title: "Show the widget"; note: "The small agenda that sits on your desktop."; TextButton { text: "Show or hide"; clicked => { Act.hide-widget(); } } }
+        Setting { title: "Where it sits"; note: "On the desktop keeps it behind your other windows."; Choice { names: ["On the desktop", "Normal", "Always on top"]; value: Data.opts.place; chosen(i) => { Act.set-opt("place", i); } } }
+        Setting { title: "Days to show"; Step { text: Data.opts.days; go(n) => { Act.set-opt("days", Data.opts.days + n); } } }
+        Setting { title: "The day ends at"; note: "Until then the app still counts it as the same day."; Step { text: Data.opts.cutoff == 0 ? "Midnight" : Data.opts.cutoff + " AM"; go(n) => { Act.set-opt("cutoff", Data.opts.cutoff + n); } } }
+        Setting { title: "Opacity"; Step { text: Data.opts.opacity + "%"; go(n) => { Act.set-opt("opacity", Data.opts.opacity + n * 5); } } }
+        Setting { title: "Show past blocks"; Onoff { now: Data.opts.past; set(v) => { Act.set-opt("past", v); } } }
+        Setting { title: "Show health and money tasks"; note: "Off by default, in case someone can see your screen. Search also skips personal, health, finance, people and visa notes while this is off."; Onoff { now: Data.opts.private; set(v) => { Act.set-opt("private", v); } } }
+        Setting { title: "Start with Windows"; Onoff { now: Data.opts.autostart; set(v) => { Act.set-opt("autostart", v); } } }
+    } } }
+    Card { horizontal-stretch: 1; preferred-width: 100px; VerticalLayout { padding: 22px; padding-right: 10px; padding-bottom: 0px; Column {
+        Heading { text: "Vault folder"; }
+        VerticalLayout { padding-top: 8px; padding-bottom: 22px; spacing: 8px;
+            Label { text: Data.vault; font-size: 14px; color: Theme.soft; wrap: char-wrap; }
+            HorizontalLayout { spacing: 8px; vp := LineEdit { placeholder-text: "Paste another folder"; font-size: 14px; height: 34px; } TextButton { text: "Use this folder"; clicked => { Act.set-vault(vp.text); } } }
+            if Data.vault-error != "": Label { text: Data.vault-error; font-size: 14px; color: Theme.late; wrap: word-wrap; }
+        }
+        Heading { text: "Google Calendar"; }
+        VerticalLayout { padding-top: 8px; padding-bottom: 22px; spacing: 8px;
+            Label { text: Data.calendar-line; font-size: 14px; color: Theme.soft; wrap: word-wrap; }
+            for c[i] in Data.calendars: HorizontalLayout { spacing: 8px; Label { text: c.title; font-weight: 500; horizontal-stretch: 1; overflow: elide; } Label { text: c.sub; font-size: 14px; color: Theme.soft; } TextButton { text: "Disconnect"; clicked => { Act.remove-calendar(i); } } }
+            HorizontalLayout { spacing: 8px; cl := LineEdit { placeholder-text: "Paste the secret iCal address"; input-type: password; font-size: 14px; height: 34px; } TextButton { text: "Connect calendar"; strong: true; clicked => { Act.add-calendar(cl.text); cl.text = ""; } } }
+            if Data.calendar-error != "": Label { text: Data.calendar-error; font-size: 14px; color: Theme.late; wrap: word-wrap; }
+        }
+        Heading { text: "Todoist"; }
+        VerticalLayout { padding-top: 8px; padding-bottom: 22px; spacing: 8px;
+            Label { text: Data.todoist-line; font-size: 14px; color: Theme.soft; wrap: word-wrap; }
+            if !Data.todoist-on: HorizontalLayout { spacing: 8px; tk := LineEdit { placeholder-text: "Paste your API token"; input-type: password; font-size: 14px; height: 34px; } TextButton { text: "Connect Todoist"; strong: true; clicked => { Act.set-todoist(tk.text); tk.text = ""; } } }
+            if Data.todoist-on: HorizontalLayout { alignment: start; TextButton { text: "Disconnect"; clicked => { Act.drop-todoist(); } } }
+            if Data.todoist-error != "": Label { text: Data.todoist-error; font-size: 14px; color: Theme.late; wrap: word-wrap; }
+        }
+        Label { text: "Keys are kept in Windows Credential Manager, never in the vault. The app only reads: it can't change your notes, calendar or tasks."; font-size: 14px; color: Theme.soft; wrap: word-wrap; }
+        VerticalLayout { padding-top: 14px; Label { text: Data.version; font-size: 14px; color: Theme.soft; wrap: word-wrap; } }
+    } } }
+}
+
+component VaultPage inherits VerticalLayout {
+    alignment: center; spacing: 14px; padding-left: 120px; padding-right: 120px;
+    Heading { text: "Where is your vault?"; font-size: 30px; }
+    Label { text: "Paste the path of the MyVault folder, such as C:\\Users\\you\\OneDrive\\MyVault. In File Explorer, right-click the folder and choose Copy as path."; font-size: 16px; wrap: word-wrap; }
+    HorizontalLayout { spacing: 10px; p := LineEdit { placeholder-text: "Folder"; height: 38px; font-size: 15px; accepted(t) => { Act.set-vault(t); } } TextButton { text: "Open vault"; strong: true; height: 38px; clicked => { Act.set-vault(p.text); } } }
+    Label { text: Data.vault-error; color: Theme.late; wrap: word-wrap; }
+}
+
+export component Dash inherits Window {
+    property <int> pref: Theme.pref;
+    changed pref => { Theme.apply(); }
+    init => { Theme.apply(); }
+    title: "Vault Desk";
+    icon: @image-url("app-256.png");
+    background: Theme.bg;
+    default-font-family: Theme.font;
+    preferred-width: 1320px; preferred-height: 900px;
+    min-width: 1180px; min-height: 640px;
+    in property <image> i-refresh; in property <image> i-settings; in property <image> i-theme;
+    property <length> side: max(300px, min(440px, self.width * 0.26));
+    // A page or a list that goes away can take the keyboard with it, and then no shortcut works. So it goes back to the window.
+    property <string> place: Data.page + Data.note-path + Data.topic-name + (Data.query == "" ? "" : "?");
+    changed place => { if (Data.query == "") { keys.focus(); } }
+    property <int> rows: Data.task-rows.length;
+    changed rows => { if (Data.query == "" && Data.page == 0 && !find.typing) { keys.focus(); } }
+    forward-focus: keys;
+    keys := FocusScope {
+        // Seen before the search box sees it, so these work from anywhere.
+        capture-key-pressed(e) => {
+            if (e.modifiers.control && (e.text == "k" || e.text == "K")) { find.grab(); return accept; }
+            if (e.modifiers.alt && !e.modifiers.control && e.text >= "1" && e.text <= "9") { Act.open-shelf(e.text.to-float()); return accept; }
+            if (e.text == Key.F5) { Act.refresh(); return accept; }
+            reject
+        }
+        key-pressed(e) => {
+            if (e.text == Key.Escape && Data.page != 0 && Data.page != 3) { Act.close-note(); return accept; }
+            reject
+        }
+        VerticalLayout { x: 0; y: 0; width: root.width; height: root.height; padding: 18px; padding-top: 16px; spacing: 12px;
+            HorizontalLayout { spacing: 16px; height: 78px;
+                Badge { size: 78px; shape: Art.scallop; tint: Theme.tone;
+                    VerticalLayout { alignment: center; spacing: -5px;
+                        Label { text: Data.day; font-size: 27px; font-weight: 800; horizontal-alignment: center; }
+                        Label { text: Data.month; font-size: 13px; font-weight: 700; horizontal-alignment: center; color: Theme.accent; }
+                    }
+                }
+                VerticalLayout { alignment: center; horizontal-stretch: 1; spacing: -2px;
+                    HorizontalLayout { alignment: start; spacing: 2px; height: 26px;
+                        Label { text: Data.clock + (Data.late-line + Data.under-line == "" ? "" : "."); font-size: 15px; color: Theme.soft; }
+                        if Data.late-line != "": Press { name: Data.late-line; border-radius: 8px; background: self.hover ? Theme.late-tone : transparent; clicked => { Act.show-late(); } HorizontalLayout { padding-left: 5px; padding-right: 5px; Label { text: Data.late-line; font-size: 15px; font-weight: 700; color: Theme.late; } } }
+                        if Data.under-line != "": Label { text: (Data.late-line == "" ? " " : "") + Data.under-line; font-size: 15px; color: Theme.soft; }
+                    }
+                    HorizontalLayout { alignment: start; spacing: 10px;
+                        if Data.count != "": Label { text: Data.count; font-size: 38px; font-weight: 800; color: Theme.accent; }
+                        Label { text: Data.count-line; font-size: 30px; font-weight: 700; }
+                    }
+                }
+                VerticalLayout { alignment: center; width: max(300px, min(520px, root.width * 0.3)); find := SearchBox { leave => { keys.focus(); } } }
+                VerticalLayout { alignment: center;
+                    HorizontalLayout { spacing: 4px;
+                        IconButton { plate: true; size: 46px; name: "Refresh"; icon: root.i-refresh; clicked => { Act.refresh(); } }
+                        IconButton { plate: true; size: 46px; name: "Light or dark"; icon: root.i-theme; clicked => { Act.set-opt("theme", Theme.dark ? 1 : 2); } }
+                        IconButton { plate: true; size: 46px; name: "Settings"; icon: root.i-settings; clicked => { Act.settings(); } }
+                    }
+                }
+            }
+            if Data.page != 3 && (Data.page != 2 || Data.query != ""): Ribbon { }
+            if Data.problem != "": Rectangle { border-radius: 16px; background: Theme.late-tone; height: pl.preferred-height; pl := HorizontalLayout { padding: 9px; padding-left: 18px; padding-right: 18px; Label { text: Data.problem; font-size: 14px; wrap: word-wrap; color: Theme.dark ? #ffdad4 : #7a150d; } } }
+            HorizontalLayout { vertical-stretch: 1; spacing: 12px;
+                // A note gets the agenda's room when the window is too narrow for both.
+                if Data.page != 3 && (Data.query != "" || Data.page == 0 || Data.page == 4 || (Data.page == 1 && root.width >= 1560px)): LeftColumn { width: root.side; }
+                if Data.query != "" && Data.page != 3: Results { horizontal-stretch: 1; }
+                if Data.page == 0 && Data.query == "": Tasks { horizontal-stretch: 1; }
+                if Data.page == 4 && Data.query == "": TopicPage { horizontal-stretch: 1; }
+                if Data.page == 0 || Data.page == 4: RightColumn { width: root.side + (root.width < 1300px ? 30px : 40px); tall: root.height >= 760px; }
+                if Data.page == 1 && Data.query == "": NotePage { horizontal-stretch: 1; }
+                if Data.page == 2 && Data.query == "": SettingsPage { horizontal-stretch: 1; }
+                if Data.page == 3: VaultPage { }
+            }
+        }
+    }
+}

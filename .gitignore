@@ -1,0 +1,6 @@
+target*/
+*.exe
+*.zip
+*.log
+client*.json
+.env
