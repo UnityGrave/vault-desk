@@ -82,7 +82,10 @@ export component AgendaRow inherits Rectangle {
         }
         if r.kind == 3: VerticalLayout { padding-bottom: root.stacked ? 0px : 5px;
             Rectangle { border-radius: 14px; background: root.stacked ? transparent : Theme.fill;
-                HorizontalLayout { padding: 8px; padding-left: 16px; padding-right: 14px; Label { text: r.title; font-weight: 700; font-size: 15px; wrap: word-wrap; color: Theme.second; } }
+                VerticalLayout { padding: 8px; padding-left: 16px; padding-right: 14px; spacing: 1px;
+                    Label { text: r.title; font-weight: 700; font-size: 15px; wrap: word-wrap; color: Theme.second; }
+                    if r.sub != "": Label { text: r.sub; font-size: 13.5px; wrap: word-wrap; color: Theme.soft; }
+                }
             }
         }
         if r.kind == 4: HorizontalLayout {

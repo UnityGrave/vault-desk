@@ -1,4 +1,4 @@
-use crate::{agenda::*, ics, net, vault::{self, Bk}};
+use crate::{agenda::*, holidays, ics, net, vault::{self, Bk}};
 use chrono::{NaiveDate, NaiveDateTime};
 fn d(s: &str) -> NaiveDate { NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap() }
 fn t(s: &str) -> NaiveDateTime { NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap() }
@@ -202,4 +202,29 @@ impl Tap for Vec<(String, usize)> { fn tap_sorted(mut self, like: &Self) -> Self
     assert_eq!(got(&["academic/old.md"], "academic", false)[0], ("academic/old.md".into(), Why::Pinned));
     assert_eq!(got(&["games/a.md"], "wiki", true), [("games/a.md".into(), Why::Pinned)], "a pin from any other folder has a place");
     assert_eq!(got(&["games/a.md"], "career", false), [("career/_index.md".into(), Why::Index)]);
+}
+
+#[test] fn holidays_are_the_ones_in_the_proclamations() {
+    use holidays::{on, Day::*};
+    let year = |y: i32| -> Vec<String> { let a = NaiveDate::from_ymd_opt(y, 1, 1).unwrap(); (0..366).map(|n| a + chrono::Duration::days(n)).filter(|x| x.format("%Y").to_string() == y.to_string()).filter_map(|x| on(x).map(|h| format!("{} {} {}", x.format("%m-%d"), match h.1 { Regular => "R", Special => "S", Working => "W", Expected => "E", ByLaw => "L" }, h.0))).collect() };
+    assert_eq!(year(2026), ["01-01 R New Year's Day", "02-17 S Chinese New Year", "02-25 W EDSA People Power Anniversary", "03-20 R Eid'l Fitr", "04-02 R Maundy Thursday", "04-03 R Good Friday", "04-04 S Black Saturday", "04-09 R Araw ng Kagitingan", "05-01 R Labor Day", "05-27 R Eid'l Adha", "06-12 R Independence Day", "08-21 S Ninoy Aquino Day", "08-31 R National Heroes Day", "11-01 S All Saints' Day", "11-02 S All Souls' Day", "11-30 R Bonifacio Day", "12-08 S Immaculate Conception of Mary", "12-24 S Christmas Eve", "12-25 R Christmas Day", "12-30 R Rizal Day", "12-31 S Last Day of the Year"]);
+    assert_eq!(year(2027), ["01-01 R New Year's Day", "02-06 S Chinese New Year", "02-25 W EDSA People Power Anniversary", "03-10 E Eid'l Fitr", "03-25 R Maundy Thursday", "03-26 R Good Friday", "03-27 S Black Saturday", "04-09 R Araw ng Kagitingan", "05-01 R Labor Day", "05-17 E Eid'l Adha", "06-12 R Independence Day", "08-21 S Ninoy Aquino Day", "08-30 R National Heroes Day", "11-01 S All Saints' Day", "11-02 S All Souls' Day", "11-30 R Bonifacio Day", "12-08 S Immaculate Conception of Mary", "12-24 S Christmas Eve", "12-25 R Christmas Day", "12-30 R Rizal Day", "12-31 S Last Day of the Year"]);
+    let later = year(2028); assert_eq!(later.len(), 14); assert!(later.iter().all(|x| x.contains(" L ")));
+    assert!(later.contains(&"04-13 L Maundy Thursday".into()) && later.contains(&"08-28 L National Heroes Day".into()));
+    assert!(year(2025).is_empty());
+}
+#[test] fn a_holiday_shows_once() {
+    let ev = |title: &str, day: &str, source: &str, all_day| { let start = d(day).and_hms_opt(0, 0, 0).unwrap(); Item { title: title.into(), start, end: start + chrono::Duration::days(1), all_day, detail: String::new(), kind: Kind::Other, source: source.into(), routine: false } };
+    let names = |v: &[Item]| v.iter().map(|i| i.title.clone()).collect::<Vec<_>>();
+    const G: &str = "Holidays in Philippines";
+    let mut v = vec![ev("The Day of Valor", "2027-04-09", G, true), ev("Trip", "2027-04-09", "Family", true), ev("Lunch", "2027-04-09", "Family", false)];
+    holidays::add(&mut v, d("2027-04-09"), true); assert_eq!(names(&v), ["Araw ng Kagitingan", "Trip", "Lunch"]);
+    // A date that isn't final comes from the connected calendar, when it has one.
+    let mut v = vec![ev("Eid al-Fitr", "2027-03-10", G, true)];
+    holidays::add(&mut v, d("2027-03-10"), true); assert_eq!(names(&v), ["Eid al-Fitr"]);
+    let mut v = vec![]; holidays::add(&mut v, d("2027-03-10"), false); assert_eq!((names(&v), v[0].detail.as_str()), (vec!["Eid'l Fitr".into()], "Regular holiday, date not final yet"));
+    // Days without one, and what else Google marks, stay as they are.
+    let mut v = vec![ev("Easter Sunday", "2027-03-28", G, true)]; holidays::add(&mut v, d("2027-03-28"), true); assert_eq!(names(&v), ["Easter Sunday"]);
+    let only = [holidays::item(d("2026-12-30")).unwrap()];
+    assert_eq!(left_today(&only, t("2026-12-30 09:00")).1, "Nothing planned today");
 }

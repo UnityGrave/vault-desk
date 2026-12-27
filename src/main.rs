@@ -2,7 +2,7 @@
 //! Vault Desk: a desktop agenda and a dashboard over an Obsidian vault. It only ever reads the vault.
 #[cfg(test)]
 mod tests;
-mod agenda; mod config; mod edit; mod ics; mod net; mod panel; mod scene; mod secret; mod sign; mod vault; mod win;
+mod agenda; mod config; mod edit; mod holidays; mod ics; mod net; mod panel; mod scene; mod secret; mod sign; mod vault; mod win;
 
 use agenda::{ago, clock, due_in, due_on, left_today, now_next, on_day, public_title, range, span, Group, Item, Kind};
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime};
@@ -114,6 +114,7 @@ fn s(x: impl Into<SharedString>) -> SharedString { x.into() }
 impl App {
     fn today(&self) -> NaiveDate { agenda::day_of(now(), self.cfg.cutoff as u32) }
     fn cal_items(&self) -> impl Iterator<Item = &Item> { self.cals.iter().flat_map(|c| &c.1).chain(self.google.cals.iter().flat_map(|c| &c.items)) }
+    fn their_holidays(&self) -> bool { self.cal_items().any(holidays::is_theirs) }
     fn has_calendar(&self) -> bool { self.cfg.calendars > 0 || self.google_on }
     /// The tasks that come from other apps.
     fn apps(&self) -> Vec<vault::Task> { [&self.open_todoist()[..], &self.google.tasks[..]].concat() }
@@ -137,11 +138,12 @@ impl App {
             (None, Some(r)) => { let all: Vec<Item> = [r.on(d - Duration::days(1)), r.on(d), r.on(d + Duration::days(1))].concat(); on_day(&all, d, cut) }
             _ => vec![],
         };
+        if self.cfg.holidays { holidays::add(&mut v, d, self.their_holidays()); }
         if !self.cfg.private { for i in &mut v { let n = public_title(&i.title).len(); i.title.truncate(n); } }
         v
     }
     fn block(&self, i: &Item, t: NaiveDateTime) -> Row {
-        if i.all_day { return Row { kind: 3, title: s(&i.title), ..Default::default() }; }
+        if i.all_day { return Row { kind: 3, title: s(&i.title), sub: s(if i.source == holidays::SOURCE { &i.detail } else { "" }), ..Default::default() }; }
         let (cur, past) = (i.start <= t && t < i.end, i.end <= t);
         let len = (i.end - i.start).num_seconds().max(1) as f32;
         let p = if cur { ((t - i.start).num_seconds() as f32 / len * 500.0).round() / 500.0 } else { 0.0 };
@@ -192,13 +194,13 @@ impl App {
             w.push(fold(n.to_string(), &self.day_name(d), d.format("%a, %b %-d").to_string()));
             if shut(&n.to_string()) { continue; }
             let list = self.day(d);
-            let before = w.len();
+            let before = w.len() + list.iter().filter(|i| i.source == holidays::SOURCE).count();
             for i in &list {
                 let on_card = nn.cur.as_ref().is_some_and(|c| c.start == i.start && c.title == i.title);
                 if n == 0 && !i.all_day && !self.cfg.past && (i.end <= t || on_card) { continue; }
                 w.push(self.block(i, t));
             }
-            if w.len() == before { w.push(text(if self.routine.is_none() && !self.has_calendar() { "No agenda yet. Connect a calendar in the dashboard.".into() } else if list.is_empty() { "Nothing planned.".into() } else { "Nothing else today.".into() }, "")); }
+            if w.len() == before { w.push(text(if self.routine.is_none() && !self.has_calendar() { "No agenda yet. Connect a calendar in the dashboard.".into() } else if list.iter().all(|i| i.source == holidays::SOURCE) { "Nothing planned.".into() } else { "Nothing else today.".into() }, "")); }
         }
         stack(&mut w);
         sync(&self.m.widget, w);
@@ -295,7 +297,7 @@ impl App {
         let mut trouble: Vec<String> = [(&self.problem, true), (&self.todoist_err, self.todoist_on), (&self.google_err, self.google_on)].into_iter().filter(|x| x.1 && !x.0.is_empty()).map(|x| x.0).cloned().collect();
         trouble.extend(self.cals.iter().map(|c| c.2.clone()).filter(|e| !e.is_empty()));
         trouble.dedup();
-        let opts = Opts { days: self.cfg.days, cutoff: self.cfg.cutoff, past: self.cfg.past, tasks: self.cfg.tasks, private: self.cfg.private, opacity: self.cfg.opacity, place: self.cfg.place, locked: self.cfg.locked, source: self.cfg.source, widget: self.cfg.widget && self.widget.is_some(), desk: self.cfg.desk, dash: self.dash.is_some(), autostart: self.dash.is_some() && win::autostart(), theme: self.cfg.theme, hue: self.cfg.hue, scene: self.cfg.scene };
+        let opts = Opts { days: self.cfg.days, cutoff: self.cfg.cutoff, past: self.cfg.past, tasks: self.cfg.tasks, private: self.cfg.private, opacity: self.cfg.opacity, place: self.cfg.place, locked: self.cfg.locked, source: self.cfg.source, holidays: self.cfg.holidays, widget: self.cfg.widget && self.widget.is_some(), desk: self.cfg.desk, dash: self.dash.is_some(), autostart: self.dash.is_some() && win::autostart(), theme: self.cfg.theme, hue: self.cfg.hue, scene: self.cfg.scene };
         let (big, big_line) = if self.routine.is_none() && !self.has_calendar() { (String::new(), "No agenda yet".to_string()) } else { left_today(&self.day(today), t) };
         let due = |f: &dyn Fn(i64) -> bool| groups.iter().flat_map(|g| &g.1).filter(|k| k.due.is_some_and(|d| f((d - today).num_days()))).count();
         let late = due(&|n| n < 0);
@@ -533,7 +535,7 @@ impl App {
         let c = &mut self.cfg;
         match k {
             "days" => c.days = v.clamp(1, 7), "cutoff" => c.cutoff = v.clamp(0, 8), "past" => c.past = v != 0, "tasks" => c.tasks = v != 0, "private" => c.private = v != 0,
-            "opacity" => c.opacity = v.clamp(40, 100), "place" => c.place = v.clamp(0, 2), "locked" => c.locked = v != 0, "theme" => c.theme = v.clamp(0, 2), "hue" => c.hue = v.clamp(0, 3), "month" => { c.month = v != 0; } "board" => c.board = v.clamp(0, 2), "scene" => c.scene = v.clamp(0, 3), "show" => c.show = v.clamp(0, 3), "source" => c.source = v.clamp(0, 1), "ticked" => c.ticked.clear(),
+            "opacity" => c.opacity = v.clamp(40, 100), "place" => c.place = v.clamp(0, 2), "locked" => c.locked = v != 0, "theme" => c.theme = v.clamp(0, 2), "hue" => c.hue = v.clamp(0, 3), "month" => { c.month = v != 0; } "board" => c.board = v.clamp(0, 2), "scene" => c.scene = v.clamp(0, 3), "show" => c.show = v.clamp(0, 3), "source" => c.source = v.clamp(0, 1), "ticked" => c.ticked.clear(), "holidays" => c.holidays = v != 0,
             "autostart" => { self.start_err = win::set_autostart(v != 0).err().unwrap_or_default(); #[cfg(windows)] if let Some(t) = &self.tray { t.set_starts(win::autostart()); } } _ => {}
         }
         c.save(); self.draw(); self.style();

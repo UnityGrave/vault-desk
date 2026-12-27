@@ -112,7 +112,7 @@ pub fn ago(then: NaiveDateTime, now: NaiveDateTime) -> (u8, String) {
 pub fn left_today(items: &[Item], now: NaiveDateTime) -> (String, String) {
     let ahead = || items.iter().filter(|i| !i.all_day && i.end > now);
     match ahead().filter(|i| !matches!(i.kind, Kind::Sleep | Kind::Care)).count() {
-        _ if items.is_empty() => (String::new(), "Nothing planned today".into()),
+        _ if items.iter().all(|i| i.source == crate::holidays::SOURCE) => (String::new(), "Nothing planned today".into()),
         0 if ahead().any(|i| i.kind == Kind::Care) => (String::new(), "Only care and sleep left today".into()),
         0 => (String::new(), "Nothing left today".into()), 1 => ("1".into(), "block left today".into()), n => (n.to_string(), "blocks left today".into()),
     }

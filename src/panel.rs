@@ -46,7 +46,7 @@ impl App {
     /// for the days ahead, so without a calendar it shows for two weeks from today and not in the past.
     fn cal_day(&self, d: NaiveDate) -> Vec<Item> {
         let n = (d - self.today()).num_days();
-        if self.cal_items().next().is_none() && !(0..14).contains(&n) { return vec![]; }
+        if self.cal_items().next().is_none() && !(0..14).contains(&n) { return holidays::item(d).filter(|_| self.cfg.holidays && self.cfg.show != 3).into_iter().collect(); }
         let mut v = self.day(d);
         v.retain(|i| self.shows(i)); v
     }
@@ -112,7 +112,7 @@ impl App {
                 (c, None) => format!("Found on {c} {}", if c == 1 { "day" } else { "days" }),
             }
         }));
-        g.set_cal_line(s(if self.cfg.show == 3 { "" } else if self.cal_items().next().is_some() { "" } else if self.has_calendar() { "Your calendar hasn't loaded yet." } else if self.cfg.show > 0 { "Your vault only has the routine, so there are no events to show yet. Connect Google Calendar to see them." } else if self.routine.is_some() { "This is your weekly routine for the next 2 weeks. Connect Google Calendar to see your real events." } else { "Connect Google Calendar to see your events here." }));
+        g.set_cal_line(s(if self.cfg.show == 3 { "" } else if self.cal_items().next().is_some() { "" } else if self.has_calendar() { "Your calendar hasn't loaded yet." } else if self.cfg.show > 0 { if self.cfg.holidays { "Only the holidays show until you connect Google Calendar." } else { "Your vault only has the routine, so there are no events to show yet. Connect Google Calendar to see them." } } else if self.routine.is_some() { "This is your weekly routine for the next 2 weeks. Connect Google Calendar to see your real events." } else { "Connect Google Calendar to see your events here." }));
         // The day that is open at the side
         let mut r = vec![];
         if let Some(d) = self.side.pick {
@@ -135,8 +135,9 @@ impl App {
         let mut v: Vec<NaiveDate> = groups.iter().filter(|_| self.cfg.show != 2).flat_map(|g| &g.1).filter(|k| found(q, &[&k.title, &k.text])).filter_map(|k| k.due).collect();
         let title = |i: &Item| if self.cfg.private { i.title.clone() } else { public_title(&i.title).to_string() };
         if self.cal_items().next().is_some() {
-            v.extend(self.cal_items().filter(|i| self.shows(i) && i.end.date() >= today && found(q, &[&title(i), &i.detail, &i.source])).map(|i| if i.all_day { i.start.date() } else { agenda::day_of(i.start, cut) }));
+            v.extend(self.cal_items().filter(|i| self.shows(i) && !(self.cfg.holidays && holidays::is_theirs(i) && holidays::on(i.start.date()).is_some_and(|x| x.1 != holidays::Day::Expected)) && i.end.date() >= today && found(q, &[&title(i), &i.detail, &i.source])).map(|i| if i.all_day { i.start.date() } else { agenda::day_of(i.start, cut) }));
         } else { v.extend((0..14).map(|n| today + Duration::days(n)).filter(|d| self.cal_day(*d).iter().any(|i| found(q, &[&i.title, &i.detail, &i.source])))); }
+        if self.cfg.holidays && self.cfg.show != 3 { v.extend((0..400).map(|n| today + Duration::days(n)).filter(|d| holidays::on(*d).is_some() && self.cal_day(*d).first().is_some_and(|i| i.source == holidays::SOURCE && found(q, &[&i.title, &i.detail, &i.source])))); }
         v.retain(|d| *d >= today); v.sort(); v.dedup(); v
     }
 

@@ -16,7 +16,7 @@ export struct Cell { level: int, title: string, path: string, today: bool }
 export struct Block { kind: int, depth: int, text: string, cells: [string] }
 export struct DayTab { name: string, number: string, selected: bool }
 export struct Now { title: string, line: string, left: string, hue: int, icon: image, progress: float, next: string, next-line: string }
-export struct Opts { days: int, cutoff: int, past: bool, tasks: bool, private: bool, opacity: int, place: int, locked: bool, source: int, widget: bool, desk: bool, dash: bool, autostart: bool, theme: int, hue: int, scene: int }
+export struct Opts { days: int, cutoff: int, past: bool, tasks: bool, private: bool, opacity: int, place: int, locked: bool, source: int, holidays: bool, widget: bool, desk: bool, dash: bool, autostart: bool, theme: int, hue: int, scene: int }
 
 /// The wide panel. `slim` is an all-day event (`task` false) or a task that is due.
 export struct Chip { title: string, time: string, hue: int, slim: bool, task: bool, past: bool, current: bool }

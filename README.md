@@ -81,6 +81,8 @@ Ticking off a task that is also a note in your vault leaves the note as it is. T
 
 **All** shows everything. **No routine** leaves out the blocks of your usual day. **Events** shows only events, and **Tasks** only what's due. A block counts as routine when its description says so, as in "[Holiday routine]", when it has the same title on four days within a week, or when it is sleep.
 
+**National holidays** of the Philippines show as all-day events in every window, with no account needed. Click a day to see whether it's a regular holiday, a special non-working day or a special working day. The dates come from Proclamations 1006 (2026) and 1427 (2027). Eid'l Fitr and Eid'l Adha 2027 aren't proclaimed yet, so they stand on their expected dates and say so. From 2028 on, only the holidays fixed by law show until that year's list is in the app. If Google's "Holidays in Philippines" calendar is connected too, each holiday still shows once. The switch is in Settings.
+
 ## Dashboard
 
 ![A note open in the dashboard, with the notes it links to and the ones that link to it](pictures/note.png)

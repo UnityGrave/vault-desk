@@ -312,6 +312,7 @@ component SettingsPage inherits HorizontalLayout {
         Setting { title: "The day ends at"; note: "Until then the app still counts it as the same day."; Step { text: Data.opts.cutoff == 0 ? "Midnight" : Data.opts.cutoff + " AM"; go(n) => { Act.set-opt("cutoff", Data.opts.cutoff + n); } } }
         Setting { title: "Opacity"; Step { text: Data.opts.opacity + "%"; go(n) => { Act.set-opt("opacity", Data.opts.opacity + n * 5); } } }
         Setting { title: "Show past blocks"; Onoff { now: Data.opts.past; set(v) => { Act.set-opt("past", v); } } }
+        Setting { title: "National holidays"; note: "Philippine holidays as all-day events, in every window."; Onoff { now: Data.opts.holidays; set(v) => { Act.set-opt("holidays", v); } } }
         if Data.todoist-on: Setting { title: "Which tasks to show"; note: "Todoist only leaves out the tasks in your vault and in Google Tasks, in every window."; Choice { names: ["All tasks", "Todoist only"]; value: Data.opts.source; chosen(i) => { Act.set-opt("source", i); } } }
         Setting { title: "Show health and money tasks"; note: "Off by default, in case someone can see your screen. Search also skips personal, health, finance, people and visa notes while this is off."; Onoff { now: Data.opts.private; set(v) => { Act.set-opt("private", v); } } }
     } } }
